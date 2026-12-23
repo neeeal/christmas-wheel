@@ -46,7 +46,8 @@ async function spin() {
   } catch (e: any) { error.value = e.data?.statusMessage || 'Try again'; busy.value = false; load() }
 }
 
-const message = computed(() => `Hi Kim! 🎄 I won ₱${prize.value ?? player.value?.wins.at(-1)} in the Christmas Spin the Wheel!
+const total = computed(() => (player.value?.wins ?? []).reduce((a: number, b: number) => a + b, 0))
+const message = computed(() => `Hi Kim! 🎄 I won ₱${total.value} in the Christmas Spin the Wheel!
 Name: ${player.value?.name}
 ${method.value}: ${number.value}
 Thank you so much and warm regards! 💗`)
@@ -88,7 +89,7 @@ watch(prize, v => { if (v) show.value = true })
     <i v-for="n in 30" :key="n" class="confetti" :style="{ left: (n * 31 % 100) + '%', background: colors[n % 3], animationDelay: (n % 10) * 0.15 + 's' }" />
     <div class="card pop" role="dialog">
       <h2>Congratulations, {{ player.name }}!</h2>
-      <p class="amount">₱{{ prize }}</p>
+      <p class="amount">₱{{ total }}</p>
       <p>Screenshot this and send it to <b>Kim</b> with your GCash, Maya or MariBank number.</p>
       <select v-model="method"><option>GCash</option><option>Maya</option><option>MariBank</option></select>
       <input v-model="number" inputmode="numeric" placeholder="Your account number">
