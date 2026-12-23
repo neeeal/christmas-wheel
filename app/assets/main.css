@@ -34,7 +34,7 @@ label.spins input { width: 78px; margin: 0; }
 .lights b { width: 11px; height: 16px; border-radius: 50%; background: #ff4f8b; animation: blink 1.2s infinite; }
 .lights b:nth-child(even) { background: #fff; }
 .snow { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
-.snow i { position: absolute; top: -30px; color: #fff; font-style: normal; animation: fall linear infinite; }
+.snow i { position: absolute; top: -30px; border-radius: 50%; background: #fff; box-shadow: 0 0 6px rgba(255, 255, 255, .45); animation: fall linear infinite; }
 .overlay { position: fixed; inset: 0; z-index: 5; background: #5a0a2ccc; display: flex; overflow: auto; padding: 16px; }
 .pop { margin: auto; max-width: 380px; position: relative; z-index: 1; animation: pop .5s cubic-bezier(.2, 1.6, .4, 1); }
 .amount { font-family: 'Mountains of Christmas'; font-size: 4.5rem; margin: 0; color: #c92063; }
