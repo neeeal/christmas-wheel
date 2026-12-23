@@ -3,16 +3,12 @@ const id = useRoute().params.id as string
 const wheelTitle = useState('wheel-title', () => 'Merry Christmas Spin the Wheel')
 const pool = ref<number[]>([]), player = ref<any>(null)
 const angle = ref(0), busy = ref(false), prize = ref<number | null>(null)
-const error = ref(''), method = ref('GCash'), number = ref(''), copied = ref(false)
+const error = ref(''), method = ref('GCash'), copied = ref(false)
 const colors = ['#e8467c', '#ffd1e0', '#b81e5b', '#fff5f8']
-const methods = [
-  { value: 'GCash', label: 'GCash mobile number', placeholder: '09XX XXX XXXX' },
-  { value: 'Maya', label: 'Maya mobile number', placeholder: '09XX XXX XXXX' },
-  { value: 'MariBank', label: 'MariBank account number', placeholder: 'Your MariBank account number' },
-]
-const currentMethod = computed(() => methods.find(m => m.value === method.value) ?? methods[0]!)
-const qrFile = ref<File | null>(null), qrUrl = ref(''), sharing = ref(false), shareNote = ref('')
-const fileInput = ref<HTMLInputElement | null>(null)
+const methods = ['GCash', 'Maya', 'MariBank', 'QR Code']
+const methodHint = computed(() => method.value === 'QR Code'
+  ? 'After copying, send Kim your QR code directly in the chat.'
+  : `After copying, send Kim your ${method.value} details directly in the chat.`)
 
 async function load() {
   if (busy.value) return
@@ -25,7 +21,7 @@ async function load() {
 }
 let timer: any
 onMounted(() => { load(); timer = setInterval(load, 3000) }) // keeps everyone synced
-onUnmounted(() => { clearInterval(timer); if (qrUrl.value) URL.revokeObjectURL(qrUrl.value) })
+onUnmounted(() => clearInterval(timer))
 
 const point = (deg: number, r: number) => {
   const a = (deg - 90) * Math.PI / 180
@@ -61,58 +57,18 @@ const message = computed(() => {
   const lines = [
     `Hi Kim! 🎄 I won ₱${total.value} in the ${wheelTitle.value}!`,
     `Name: ${player.value?.name}`,
-    `Send my prize via: ${method.value}`,
+    `Receive via: ${method.value}`,
   ]
-  if (number.value.trim()) lines.push(`${currentMethod.value.label}: ${number.value.trim()}`)
-  if (qrFile.value) lines.push(`I've attached my ${method.value} QR code.`)
+  lines.push(method.value === 'QR Code'
+    ? 'I will send my QR code to you directly.'
+    : `I will send my ${method.value} details to you directly.`)
   lines.push('Thank you so much and warm regards! 💗')
   return lines.join('\n')
 })
 async function copy() { await navigator.clipboard.writeText(message.value); copied.value = true }
 
-function pickQr(e: Event) {
-  const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (qrUrl.value) URL.revokeObjectURL(qrUrl.value)
-  if (!file || !file.type.startsWith('image/')) {
-    qrFile.value = null; qrUrl.value = ''
-    shareNote.value = file ? 'Please choose an image file for your QR code.' : ''
-    return
-  }
-  qrFile.value = file
-  qrUrl.value = URL.createObjectURL(file)
-  shareNote.value = ''
-}
-
-function removeQr() {
-  if (qrUrl.value) URL.revokeObjectURL(qrUrl.value)
-  qrFile.value = null; qrUrl.value = ''; shareNote.value = ''
-  if (fileInput.value) fileInput.value.value = ''
-}
-
-async function shareQr() {
-  const file = qrFile.value
-  if (!file || sharing.value) return
-  sharing.value = true; shareNote.value = ''
-  const title = `Prize claim for Kim — ${player.value?.name ?? ''}`.trim()
-  try {
-    if (navigator.canShare?.({ files: [file] })) {
-      await navigator.share({ title, text: message.value, files: [file] })
-      shareNote.value = 'QR shared with Kim!'
-    } else if (navigator.share) {
-      await navigator.share({ title, text: message.value })
-      shareNote.value = 'Message shared — attach your QR image in the chat with Kim.'
-    } else {
-      shareNote.value = 'Your browser cannot share files directly. Save the QR image and send it to Kim with the copied message.'
-    }
-  } catch (e: any) {
-    if (e?.name !== 'AbortError') shareNote.value = 'Sharing did not finish. Please try again or send the QR image manually.'
-  } finally { sharing.value = false }
-}
-
 const show = ref(false)
 watch(prize, v => { if (v) { show.value = true; copied.value = false } })
-watch(show, v => { if (v) shareNote.value = '' })
 </script>
 
 <template>
@@ -149,27 +105,11 @@ watch(show, v => { if (v) shareNote.value = '' })
     <div class="card pop" role="dialog">
       <h2>Congratulations, {{ player.name }}!</h2>
       <p class="amount">₱{{ total }}</p>
-      <p>Choose how you want to receive your prize, then send this message to <b>Kim</b> so she can send it over.</p>
+      <p>Choose how you want to receive your prize, then copy and send this message to <b>Kim</b>.</p>
       <select v-model="method" aria-label="Receive your prize via">
-        <option v-for="m in methods" :key="m.value" :value="m.value">{{ m.value }}</option>
+        <option v-for="m in methods" :key="m" :value="m">{{ m }}</option>
       </select>
-      <input v-model="number" inputmode="numeric" :placeholder="currentMethod.placeholder" :aria-label="currentMethod.label">
-      <p class="qr-hint">No account number handy? Attach your {{ method }} QR code and share it directly with Kim.</p>
-      <label class="qr-upload">
-        <input ref="fileInput" type="file" accept="image/*" aria-label="Attach your payment QR code" @change="pickQr">
-        <span>{{ qrFile ? 'Change QR image' : `Attach ${method} QR` }}</span>
-      </label>
-      <div v-if="qrFile" class="qr-preview">
-        <img :src="qrUrl" :alt="`${method} QR code preview`">
-        <div class="qr-actions">
-          <a class="btn ghost" :href="qrUrl" :download="qrFile.name || 'qr-code.png'">Save QR</a>
-          <button type="button" class="ghost" @click="removeQr">Remove</button>
-        </div>
-      </div>
-      <button v-if="qrFile" type="button" :disabled="sharing" @click="shareQr">
-        {{ sharing ? 'Opening share…' : 'Share QR to Kim' }}
-      </button>
-      <p v-if="shareNote" class="share-note" role="status">{{ shareNote }}</p>
+      <p class="claim-hint">{{ methodHint }}</p>
       <pre>{{ message }}</pre>
       <button @click="copy">{{ copied ? 'Copied!' : 'Copy message' }}</button>
       <button class="ghost" @click="show = false">Close</button>
@@ -179,31 +119,5 @@ watch(show, v => { if (v) shareNote.value = '' })
 </template>
 
 <style scoped>
-.qr-hint { margin: 8px 0 2px; font-size: .86rem; line-height: 1.4; color: #8a0f42; }
-.qr-upload { position: relative; display: inline-block; }
-.qr-upload input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-.qr-upload span {
-  display: inline-block;
-  padding: 10px 14px;
-  border: 2px solid #f48fb1;
-  border-radius: 99px;
-  background: #fff;
-  color: #b81e5b;
-  font-weight: 700;
-}
-.qr-upload input:focus-visible + span { outline: 3px solid #f48fb1; outline-offset: 2px; }
-.qr-preview { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 8px 0; }
-.qr-preview img { width: 180px; max-width: 100%; border: 2px solid #ffd1e0; border-radius: 14px; background: #fff; }
-.qr-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
-.share-note { margin: 4px 0; font-size: .86rem; font-weight: 600; color: #b81e5b; }
+.claim-hint { margin: 8px 0 2px; font-size: .86rem; line-height: 1.4; color: #8a0f42; }
 </style>
