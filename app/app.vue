@@ -5,7 +5,9 @@
   <div class="lights" aria-hidden="true"><b v-for="n in 16" :key="n" :style="{ animationDelay: (n % 4) * 0.3 + 's' }" /></div>
   <main>
     <h1>Merry Christmas<br>Spin the Wheel</h1>
+    <br></br>
     <p class="host">🎀 Hosted by K&amp;N 🎀</p>
+    <br> </br>
     <NuxtPage />
   </main>
 </template>
