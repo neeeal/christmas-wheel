@@ -118,6 +118,10 @@ async function copy(id: string) {
   }
 }
 
+async function changePlayerSpins(id: string, delta: number, playerName: string) {
+  if (await call('spins', { id, delta })) notify(`${playerName}: ${delta > 0 ? '+' : ''}${delta} spin${Math.abs(delta) === 1 ? '' : 's'}`)
+}
+
 async function removePlayer(id: string, playerName: string) {
   if (!confirm(`Remove ${playerName}? Their link and prizes won will be deleted.`)) return
   if (await call('remove', { id })) notify(`${playerName} removed`)
@@ -305,6 +309,14 @@ const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price
                 <span v-for="(w, i) in p.wins" :key="i" class="win-chip">🎁 ₱{{ w }}</span>
               </template>
               <span v-else class="wins-none">No prizes won yet</span>
+            </div>
+            <div class="spin-adjust">
+              <span class="field-label">Adjust spins</span>
+              <div class="stepper">
+                <button type="button" :disabled="loading === 'spins' || p.spins < 1" :aria-label="`Remove one spin from ${p.name}`" @click="changePlayerSpins(p.id, -1, p.name)">−</button>
+                <span class="spin-count">{{ p.spins }}</span>
+                <button type="button" :disabled="loading === 'spins'" :aria-label="`Add one spin to ${p.name}`" @click="changePlayerSpins(p.id, 1, p.name)">+</button>
+              </div>
             </div>
             <div class="player-actions">
               <button type="button" class="primary copy-btn" :class="{ done: copied === p.id }" @click="copy(p.id)">
@@ -720,6 +732,18 @@ const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price
   font-weight: 700;
 }
 .wins-none { font-size: .79rem; font-style: italic; color: #b87890; }
+.spin-adjust { display: flex; flex-direction: column; max-width: 150px; }
+.spin-adjust .field-label { margin-bottom: 4px; }
+.spin-count {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  font-size: .95rem;
+  font-weight: 700;
+  color: var(--ink);
+}
 .player-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
 .player-actions .copy-btn { grid-column: 1 / -1; }
 .player-actions button,
