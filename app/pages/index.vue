@@ -136,6 +136,40 @@ function initials(n: string) {
   return (n || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]?.toUpperCase() ?? '').join('') || '?'
 }
 
+function dateStamp() {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+function exportCsv() {
+  if (!players.value.length) { error.value = 'No players to export yet'; return }
+  const escape = (v: string | number) => {
+    const s = String(v)
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  }
+  const rows: (string | number)[][] = [
+    ['Player', 'Spins left', 'Prizes won', 'Prizes', 'Total won (PHP)'],
+    ...players.value.map(p => {
+      const wins: number[] = p.wins ?? []
+      return [p.name, Number(p.spins) || 0, wins.length, wins.join('; '), playerTotalWon(p)]
+    }),
+    ['TOTAL', spinsLeft.value, totalWonCount.value, '', totalWonValue.value],
+  ]
+  const csv = `\uFEFF${rows.map(r => r.map(escape).join(',')).join('\r\n')}\r\n`
+  downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `results-${dateStamp()}.csv`)
+  notify('CSV exported')
+}
+
 const playerTotalWon = (p: any) => (p.wins ?? []).reduce((a: number, b: number) => a + b, 0)
 const players = computed(() => Object.entries<any>(state.value?.players ?? {}).map(([id, p]) => ({ id, ...p })))
 const poolCount = computed(() => state.value?.pool?.length ?? 0)
@@ -331,6 +365,17 @@ const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price
               <button type="button" class="ghost" :disabled="loading === 'remove'" @click="removePlayer(p.id, p.name)">Remove</button>
             </div>
           </article>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <span class="step" aria-hidden="true">📄</span>
+          <h3>Export results</h3>
+        </div>
+        <p class="hint">Download all player results, prizes, and totals.</p>
+        <div class="export-actions">
+          <button type="button" class="primary" :disabled="!players.length" @click="exportCsv">Export CSV</button>
         </div>
       </section>
 
@@ -776,6 +821,10 @@ const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price
   background: #1e7a45;
   box-shadow: 0 4px 12px rgba(30, 122, 69, .25);
 }
+
+/* Export */
+.export-actions { display: flex; gap: 8px; margin-top: 10px; }
+.export-actions button { flex: 1; min-width: 0; padding: 0 10px; }
 
 /* Controls */
 .controls { display: flex; flex-direction: column; gap: 10px; }
