@@ -14,6 +14,11 @@ export default defineEventHandler(async (event) => {
       s.players[randomUUID().slice(0, 13)] = { name, spins, wins: [] }
     }
     if (body.action === 'remove') delete s.players[body.id]
+    if (body.action === 'prizes') {
+      const prizes = Array.isArray(body.prizes) ? body.prizes.map(Number).filter((n: number) => Number.isFinite(n) && n > 0) : []
+      if (!prizes.length) throw createError({ statusCode: 400, statusMessage: 'Enter at least one prize' })
+      s.pool = prizes
+    }
     if (body.action === 'reset') Object.assign(s, fresh())
     return s
   })
