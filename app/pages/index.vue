@@ -1,4 +1,16 @@
 <script setup lang="ts">
+import {
+  DEFAULT_THEME,
+  normalizeTheme,
+  paymentSummary,
+  resolveTheme,
+  THEME_LIMITS,
+  THEME_PLACEHOLDERS,
+  THEME_PRESETS,
+  type Theme,
+  type ThemePresetId
+} from '#shared/utils/theme'
+
 const password = ref(''), name = ref(''), spins = ref<number | string>(1)
 const state = ref<any>(null), error = ref(''), copied = ref('')
 const rows = ref<{ price: number | string; pcs: number | string }[]>([])
@@ -7,7 +19,13 @@ const loading = ref('')
 const showPassword = ref(false)
 const toast = ref('')
 const wheelTitle = useState('wheel-title', () => 'Merry Christmas Spin the Wheel')
+const themeState = useState<Theme>('theme', () => normalizeTheme(DEFAULT_THEME))
+const resolvedTheme = computed(() => resolveTheme(themeState.value))
+const themeDraft = ref<Theme>(normalizeTheme(DEFAULT_THEME))
+const themeDirty = ref(false)
+const presetList = Object.values(THEME_PRESETS)
 const titleInput = ref('')
+const paidDrafts = ref<Record<string, string>>({})
 let toastTimer: ReturnType<typeof setTimeout> | undefined
 
 function notify(msg: string) {
@@ -32,6 +50,14 @@ async function call(action: string, extra = {}) {
     state.value = data
     error.value = ''
     if (data?.title) wheelTitle.value = data.title
+    if (data?.theme) {
+      const nextTheme = normalizeTheme(data.theme)
+      themeState.value = nextTheme
+      if (action === 'theme' || !themeDirty.value) {
+        themeDraft.value = normalizeTheme(nextTheme)
+        themeDirty.value = false
+      }
+    }
     if (action === 'list' || action === 'title') titleInput.value = data?.title ?? ''
     if (action === 'prizes' || action === 'reset') syncRows(true)
     else syncRows(false)
@@ -60,12 +86,59 @@ async function saveTitle() {
   if (await call('title', { title: trimmed })) notify('Wheel title saved')
 }
 
+function markThemeDirty() {
+  themeDirty.value = true
+}
+
+function selectPreset(id: ThemePresetId) {
+  const preset = THEME_PRESETS[id]
+  themeDraft.value = {
+    preset: id,
+    emoji: { ...preset.emoji },
+    hostName: preset.hostName,
+    claimTemplate: preset.claimTemplate,
+    signOff: preset.signOff,
+    footer: preset.footer
+  }
+  themeDirty.value = true
+}
+
+async function saveTheme() {
+  const draft = themeDraft.value
+  const clean: Theme = {
+    preset: draft.preset,
+    emoji: {
+      wheel: draft.emoji.wheel.trim(),
+      pointer: draft.emoji.pointer.trim(),
+      falling: draft.emoji.falling.trim(),
+      prize: draft.emoji.prize.trim()
+    },
+    hostName: draft.hostName.trim(),
+    claimTemplate: draft.claimTemplate.trim(),
+    signOff: draft.signOff.trim(),
+    footer: draft.footer.trim()
+  }
+  if (Object.values(clean.emoji).some(v => !v)) { error.value = 'Enter all four theme emoji'; return }
+  if (Object.values(clean.emoji).some(v => v.length > THEME_LIMITS.emoji)) { error.value = `Each emoji must be ${THEME_LIMITS.emoji} characters or fewer`; return }
+  if (!clean.hostName) { error.value = 'Enter a host name'; return }
+  if (clean.hostName.length > THEME_LIMITS.hostName) { error.value = `Host name must be ${THEME_LIMITS.hostName} characters or fewer`; return }
+  if (!clean.claimTemplate) { error.value = 'Enter a claim message'; return }
+  if (clean.claimTemplate.length > THEME_LIMITS.claimTemplate) { error.value = `Claim message must be ${THEME_LIMITS.claimTemplate} characters or fewer`; return }
+  if (!clean.signOff) { error.value = 'Enter a sign-off'; return }
+  if (clean.signOff.length > THEME_LIMITS.signOff) { error.value = `Sign-off must be ${THEME_LIMITS.signOff} characters or fewer`; return }
+  if (clean.footer.length > THEME_LIMITS.footer) { error.value = `Footer must be ${THEME_LIMITS.footer} characters or fewer`; return }
+  if (await call('theme', { theme: clean })) notify('Theme saved')
+}
+
 function logout() {
   state.value = null
   password.value = ''
   rows.value = []
   rowsDirty.value = false
   titleInput.value = ''
+  paidDrafts.value = {}
+  themeDraft.value = normalizeTheme(themeState.value)
+  themeDirty.value = false
   error.value = ''
 }
 
@@ -124,16 +197,53 @@ async function changePlayerSpins(id: string, delta: number, playerName: string) 
 
 async function removePlayer(id: string, playerName: string) {
   if (!confirm(`Remove ${playerName}? Their link and prizes won will be deleted.`)) return
-  if (await call('remove', { id })) notify(`${playerName} removed`)
+  if (await call('remove', { id })) {
+    clearPaidDraft(id)
+    notify(`${playerName} removed`)
+  }
+}
+
+function clearPaidDraft(id: string) {
+  if (!(id in paidDrafts.value)) return
+  const next = { ...paidDrafts.value }
+  delete next[id]
+  paidDrafts.value = next
+}
+
+function paidInput(p: any) {
+  return paidDrafts.value[p.id] ?? String(playerPaid(p))
+}
+
+function onPaidInput(id: string, event: Event) {
+  const target = event.target as HTMLInputElement
+  paidDrafts.value = { ...paidDrafts.value, [id]: target.value }
+}
+
+async function savePaid(id: string, playerName: string, p: any) {
+  const raw = (paidDrafts.value[id] ?? String(playerPaid(p))).trim()
+  const amount = raw === '' ? NaN : Number(raw)
+  const total = playerTotalWon(p)
+  if (!Number.isFinite(amount) || amount < 0) { error.value = 'Enter a valid amount paid'; return }
+  if (amount > total) { error.value = `Amount cannot exceed ₱${total}`; return }
+  if (await call('paidAmount', { id, amount })) {
+    clearPaidDraft(id)
+    notify(`${playerName}: ₱${amount} recorded`)
+  }
 }
 
 async function markPaid(id: string, playerName: string, paid: boolean) {
-  if (await call('paid', { id, paid })) notify(paid ? `${playerName} marked as paid` : `${playerName} marked as unpaid`)
+  if (await call('paid', { id, paid })) {
+    clearPaidDraft(id)
+    notify(paid ? `${playerName} marked as paid` : `${playerName} marked as unpaid`)
+  }
 }
 
 async function reset() {
   if (!confirm('Delete all players and refill the prizes?')) return
-  if (await call('reset')) notify('Game reset')
+  if (await call('reset')) {
+    paidDrafts.value = {}
+    notify('Game reset')
+  }
 }
 
 function initials(n: string) {
@@ -187,6 +297,20 @@ async function exportPdf() {
     const bottom = pageH - 48
     const peso = (n: number) => `PHP ${Number(n || 0).toLocaleString('en-PH')}`
     let y = margin
+    const palette = resolvedTheme.value.colors
+    const hexToRgb = (hex: string): [number, number, number] => {
+      const value = String(hex || '').replace('#', '')
+      const full = value.length === 3 ? value.split('').map(c => c + c).join('') : value.padEnd(6, '0').slice(0, 6)
+      const n = parseInt(full, 16)
+      if (Number.isNaN(n)) return [0, 0, 0]
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+    }
+    const strong = hexToRgb(palette.brandStrong)
+    const brand = hexToRgb(palette.brand)
+    const muted = hexToRgb(palette.muted)
+    const ink = hexToRgb(palette.ink)
+    const boxFill = hexToRgb(palette.bgA)
+    const boxLine = hexToRgb(palette.line)
 
     const addPage = () => {
       doc.addPage()
@@ -195,17 +319,17 @@ async function exportPdf() {
 
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(16)
-    doc.setTextColor(138, 15, 66)
+    doc.setTextColor(strong[0], strong[1], strong[2])
     doc.text(wheelTitle.value || 'Spin the Wheel', margin, y)
     y += 16
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(9)
-    doc.setTextColor(163, 77, 112)
+    doc.setTextColor(muted[0], muted[1], muted[2])
     doc.text(`Results exported ${new Date().toLocaleString()}`, margin, y)
     y += 20
 
-    doc.setFillColor(255, 240, 245)
-    doc.setDrawColor(255, 209, 224)
+    doc.setFillColor(boxFill[0], boxFill[1], boxFill[2])
+    doc.setDrawColor(boxLine[0], boxLine[1], boxLine[2])
     doc.roundedRect(margin, y, contentW, 52, 8, 8, 'FD')
     const summary: [string, string][] = [
       ['Players', String(players.value.length)],
@@ -219,17 +343,17 @@ async function exportPdf() {
       const cx = margin + colW * i + colW / 2
       doc.setFont('helvetica', 'bold')
       doc.setFontSize(i === 3 ? 12 : 11)
-      doc.setTextColor(201, 32, 99)
+      doc.setTextColor(brand[0], brand[1], brand[2])
       doc.text(value, cx, y + 23, { align: 'center' })
       doc.setFont('helvetica', 'normal')
       doc.setFontSize(7)
-      doc.setTextColor(163, 77, 112)
+      doc.setTextColor(muted[0], muted[1], muted[2])
       doc.text(label.toUpperCase(), cx, y + 38, { align: 'center' })
     })
     y += 74
 
     const drawHead = () => {
-      doc.setFillColor(201, 32, 99)
+      doc.setFillColor(brand[0], brand[1], brand[2])
       doc.rect(margin, y, contentW, 22, 'F')
       doc.setFont('helvetica', 'bold')
       doc.setFontSize(8.5)
@@ -257,34 +381,34 @@ async function exportPdf() {
 
       doc.setFont('helvetica', 'bold')
       doc.setFontSize(9.5)
-      doc.setTextColor(109, 12, 53)
+      doc.setTextColor(ink[0], ink[1], ink[2])
       doc.text(nameLines, margin + 8, y + 14)
       doc.text(String(Number(p.spins) || 0), margin + 280, y + 14, { align: 'right' })
       doc.text(String(wins.length), margin + 350, y + 14, { align: 'right' })
-      doc.setTextColor(201, 32, 99)
+      doc.setTextColor(brand[0], brand[1], brand[2])
       doc.text(peso(playerTotalWon(p)), margin + contentW - 8, y + 14, { align: 'right' })
 
       doc.setFont('helvetica', 'normal')
       doc.setFontSize(8)
-      doc.setTextColor(163, 77, 112)
+      doc.setTextColor(muted[0], muted[1], muted[2])
       doc.text(prizeLines, margin + 8, y + 14 + nameLines.length * 11 + 2)
       doc.text(statusLines, margin + 8, y + 14 + nameLines.length * 11 + 2 + prizeLines.length * 10)
 
       y += rowH
-      doc.setDrawColor(255, 209, 224)
+      doc.setDrawColor(boxLine[0], boxLine[1], boxLine[2])
       doc.setLineWidth(0.6)
       doc.line(margin, y, margin + contentW, y)
     }
 
     if (y + 24 > bottom) { addPage() }
-    doc.setFillColor(255, 240, 245)
-    doc.setDrawColor(255, 209, 224)
+    doc.setFillColor(boxFill[0], boxFill[1], boxFill[2])
+    doc.setDrawColor(boxLine[0], boxLine[1], boxLine[2])
     doc.roundedRect(margin, y + 8, contentW, 26, 6, 6, 'FD')
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(10)
-    doc.setTextColor(138, 15, 66)
+    doc.setTextColor(strong[0], strong[1], strong[2])
     doc.text('TOTAL WON ACROSS ALL PLAYERS', margin + 10, y + 25)
-    doc.setTextColor(201, 32, 99)
+    doc.setTextColor(brand[0], brand[1], brand[2])
     doc.text(peso(totalWonValue.value), margin + contentW - 10, y + 25, { align: 'right' })
 
     doc.save(`results-${dateStamp()}.pdf`)
@@ -296,18 +420,12 @@ async function exportPdf() {
   }
 }
 
-const playerTotalWon = (p: any) => (p.wins ?? []).reduce((a: number, b: number) => a + b, 0)
-const playerPaid = (p: any) => Math.max(0, Number(p.paidAmount) || 0)
-const playerBalance = (p: any) => Math.max(0, playerTotalWon(p) - playerPaid(p))
-const payStatus = (p: any): 'none' | 'unpaid' | 'partial' | 'paid' => {
-  const total = playerTotalWon(p)
-  if (!total) return 'none'
-  const paid = playerPaid(p)
-  if (paid >= total) return 'paid'
-  if (paid > 0) return 'partial'
-  return 'unpaid'
-}
-const payStatusLabel = (p: any) => ({ none: 'No prize', unpaid: 'Unpaid', partial: 'Partial', paid: 'Paid' }[payStatus(p)])
+const playerSummary = (p: any) => paymentSummary(p?.wins, p?.paidAmount)
+const playerTotalWon = (p: any) => playerSummary(p).total
+const playerPaid = (p: any) => playerSummary(p).paid
+const playerBalance = (p: any) => playerSummary(p).remaining
+const payStatus = (p: any): 'none' | 'unpaid' | 'partial' | 'paid' => playerSummary(p).status
+const payStatusLabel = (p: any) => ({ none: 'No prize', unpaid: 'Unpaid', partial: 'Partial', paid: 'Paid' }[payStatus(p)] ?? 'No prize')
 const players = computed(() => Object.entries<any>(state.value?.players ?? {}).map(([id, p]) => ({ id, ...p })))
 const poolCount = computed(() => state.value?.pool?.length ?? 0)
 const poolTotal = computed(() => (state.value?.pool ?? []).reduce((a: number, b: number) => a + b, 0))
@@ -342,7 +460,7 @@ const storageLine = computed(() => {
     </div>
 
     <form v-if="!state" class="panel login-panel" @submit.prevent="login">
-      <div class="login-icon" aria-hidden="true">🎁</div>
+      <div class="login-icon" aria-hidden="true">{{ resolvedTheme.emoji.prize }}</div>
       <h2>Host login</h2>
       <p class="hint">Enter the host password to manage players and prizes.</p>
       <div class="login-form">
@@ -404,6 +522,72 @@ const storageLine = computed(() => {
           <small>{{ unpaidCount ? `${unpaidCount} player${unpaidCount === 1 ? '' : 's'} pending` : 'All paid' }}</small>
         </div>
       </div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <span class="step" aria-hidden="true">🎨</span>
+          <h3>Theme &amp; occasion</h3>
+          <span v-if="themeDirty" class="unsaved">● Unsaved</span>
+        </div>
+        <p class="hint">Pick an occasion, then tweak the emoji and claim message. The wheel title stays unchanged.</p>
+        <div class="preset-grid" role="group" aria-label="Theme preset">
+          <button
+            v-for="preset in presetList"
+            :key="preset.id"
+            type="button"
+            class="preset-btn"
+            :class="{ active: themeDraft.preset === preset.id }"
+            :aria-pressed="themeDraft.preset === preset.id"
+            :disabled="loading === 'theme'"
+            @click="selectPreset(preset.id)"
+          >{{ preset.label }}</button>
+        </div>
+        <div class="theme-fields">
+          <div class="emoji-grid">
+            <label class="mini-field">
+              <span>Wheel center</span>
+              <input v-model="themeDraft.emoji.wheel" type="text" autocomplete="off" :maxlength="THEME_LIMITS.emoji" @input="markThemeDirty">
+            </label>
+            <label class="mini-field">
+              <span>Falling</span>
+              <input v-model="themeDraft.emoji.falling" type="text" autocomplete="off" :maxlength="THEME_LIMITS.emoji" @input="markThemeDirty">
+            </label>
+            <label class="mini-field">
+              <span>Pointer</span>
+              <input v-model="themeDraft.emoji.pointer" type="text" autocomplete="off" :maxlength="THEME_LIMITS.emoji" @input="markThemeDirty">
+            </label>
+            <label class="mini-field">
+              <span>Prize</span>
+              <input v-model="themeDraft.emoji.prize" type="text" autocomplete="off" :maxlength="THEME_LIMITS.emoji" @input="markThemeDirty">
+            </label>
+          </div>
+          <label class="mini-field">
+            <span>Host name</span>
+            <input v-model="themeDraft.hostName" type="text" autocomplete="off" :maxlength="THEME_LIMITS.hostName" @input="markThemeDirty">
+          </label>
+          <label class="mini-field">
+            <span>Claim message</span>
+            <textarea v-model="themeDraft.claimTemplate" rows="6" :maxlength="THEME_LIMITS.claimTemplate" @input="markThemeDirty" />
+          </label>
+          <p class="hint placeholder-hint">
+            Placeholders:
+            <template v-for="(token, i) in THEME_PLACEHOLDERS" :key="token"><code>{{ token }}</code><span v-if="i < THEME_PLACEHOLDERS.length - 1">, </span></template>
+          </p>
+          <label class="mini-field">
+            <span>Sign-off</span>
+            <input v-model="themeDraft.signOff" type="text" autocomplete="off" :maxlength="THEME_LIMITS.signOff" @input="markThemeDirty">
+          </label>
+          <label class="mini-field">
+            <span>Footer</span>
+            <input v-model="themeDraft.footer" type="text" autocomplete="off" :maxlength="THEME_LIMITS.footer" @input="markThemeDirty">
+          </label>
+        </div>
+        <div class="theme-actions">
+          <button type="button" class="primary" :disabled="loading === 'theme' || !themeDirty" @click="saveTheme">
+            {{ loading === 'theme' ? 'Saving…' : 'Save theme' }}
+          </button>
+        </div>
+      </section>
 
       <section class="panel">
         <div class="panel-head">
@@ -502,7 +686,7 @@ const storageLine = computed(() => {
             <div class="wins">
               <template v-if="p.wins?.length">
                 <div class="wins-head">
-                  <span class="wins-label">🎁 Won</span>
+                  <span class="wins-label">{{ resolvedTheme.emoji.prize }} Won</span>
                   <span class="wins-total">Total <b>₱{{ playerTotalWon(p) }}</b></span>
                 </div>
                 <div class="win-chips">
@@ -511,25 +695,53 @@ const storageLine = computed(() => {
               </template>
               <span v-else class="wins-none">No prizes won yet</span>
             </div>
-            <div v-if="payStatus(p) !== 'none'" class="pay-row">
-              <span
-                class="pay-pill"
-                :class="payStatus(p)"
-                :title="payStatus(p) === 'partial' ? `₱${playerPaid(p)} paid of ₱${playerTotalWon(p)}` : undefined"
-              >
-                <template v-if="payStatus(p) === 'paid'">✓ Paid</template>
-                <template v-else-if="payStatus(p) === 'partial'">Partial · ₱{{ playerBalance(p) }} left</template>
-                <template v-else>Unpaid</template>
-              </span>
-              <button
-                type="button"
-                class="ghost pay-btn"
-                :disabled="loading === 'paid'"
-                :aria-label="`${payStatus(p) === 'paid' ? 'Undo paid' : 'Mark as paid'} for ${p.name}`"
-                @click="markPaid(p.id, p.name, payStatus(p) !== 'paid')"
-              >
-                {{ payStatus(p) === 'paid' ? 'Undo paid' : 'Mark as paid' }}
-              </button>
+            <div v-if="payStatus(p) !== 'none'" class="pay-block">
+              <div class="pay-row">
+                <span
+                  class="pay-pill"
+                  :class="payStatus(p)"
+                  :title="payStatus(p) === 'partial' ? `₱${playerPaid(p)} paid of ₱${playerTotalWon(p)}` : undefined"
+                >
+                  <template v-if="payStatus(p) === 'paid'">✓ Paid</template>
+                  <template v-else-if="payStatus(p) === 'partial'">Partial · ₱{{ playerBalance(p) }} left</template>
+                  <template v-else>Unpaid</template>
+                </span>
+                <div class="pay-quick">
+                  <button
+                    type="button"
+                    class="ghost pay-btn"
+                    :disabled="loading === 'paid' || payStatus(p) === 'paid'"
+                    :aria-label="`Mark full payment for ${p.name}`"
+                    @click="markPaid(p.id, p.name, true)"
+                  >Mark full</button>
+                  <button
+                    type="button"
+                    class="ghost pay-btn"
+                    :disabled="loading === 'paid' || playerPaid(p) === 0"
+                    :aria-label="`Clear payment for ${p.name}`"
+                    @click="markPaid(p.id, p.name, false)"
+                  >Clear</button>
+                </div>
+              </div>
+              <form class="paid-form" @submit.prevent="savePaid(p.id, p.name, p)">
+                <label class="mini-field paid-field">
+                  <span>Paid so far (₱)</span>
+                  <input
+                    :value="paidInput(p)"
+                    type="number"
+                    min="0"
+                    step="any"
+                    inputmode="decimal"
+                    :max="playerTotalWon(p)"
+                    :disabled="loading === 'paidAmount'"
+                    :aria-label="`Amount paid so far for ${p.name}`"
+                    @input="onPaidInput(p.id, $event)"
+                  >
+                </label>
+                <button type="submit" class="ghost pay-save" :disabled="loading === 'paidAmount'">
+                  {{ loading === 'paidAmount' ? 'Saving…' : 'Save' }}
+                </button>
+              </form>
             </div>
             <div class="player-actions">
               <button type="button" class="primary copy-btn" :class="{ done: copied === p.id }" :aria-label="`Copy link for ${p.name}`" @click="copy(p.id)">
@@ -578,12 +790,7 @@ const storageLine = computed(() => {
 :global(main:has(.admin)) { max-width: 540px; }
 
 .admin {
-  --pink: #c92063;
-  --deep: #8a0f42;
-  --ink: #6d0c35;
-  --muted: #a34d70;
-  --soft: #ffe4ee;
-  --line: #ffd1e0;
+  --field-line: color-mix(in srgb, var(--line) 70%, var(--bg-c));
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -597,11 +804,12 @@ const storageLine = computed(() => {
 .admin input[type="text"],
 .admin input[type="password"],
 .admin input[type="number"],
-.admin input:not([type]) {
+.admin input:not([type]),
+.admin textarea {
   width: 100%;
   height: 46px;
   padding: 0 14px;
-  border: 2px solid #f8bcd1;
+  border: 2px solid var(--field-line);
   border-radius: 14px;
   background: #fff;
   color: var(--ink);
@@ -612,15 +820,27 @@ const storageLine = computed(() => {
   -webkit-appearance: none;
   transition: border-color .15s, box-shadow .15s;
 }
+.admin textarea {
+  height: auto;
+  min-height: 128px;
+  padding: 10px 14px;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  resize: vertical;
+}
 .admin input[type="number"]::-webkit-outer-spin-button,
 .admin input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .admin input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
-.admin input:focus {
-  border-color: var(--pink);
-  box-shadow: 0 0 0 4px rgba(201, 32, 99, .14);
+.admin input:focus,
+.admin textarea:focus {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 16%, transparent);
 }
-.admin input::placeholder { color: #c98ba1; font-weight: 500; }
-.admin input:disabled { background: #fff5f8; opacity: .7; }
+.admin input::placeholder,
+.admin textarea::placeholder { color: color-mix(in srgb, var(--muted) 65%, #fff); font-weight: 500; }
+.admin input:disabled,
+.admin textarea:disabled { background: var(--soft); opacity: .7; }
 
 /* Buttons */
 .admin button,
@@ -631,9 +851,9 @@ const storageLine = computed(() => {
   gap: 6px;
   min-height: 44px;
   padding: 0 14px;
-  border: 2px solid var(--pink);
+  border: 2px solid var(--brand);
   border-radius: 14px;
-  background: var(--pink);
+  background: var(--brand);
   color: #fff;
   font-size: .92rem;
   font-weight: 700;
@@ -648,23 +868,23 @@ const storageLine = computed(() => {
 .admin a.btn:active { transform: translateY(1px) scale(.99); }
 .admin button:disabled { opacity: .5; cursor: not-allowed; transform: none; }
 .admin button:focus-visible,
-.admin a.btn:focus-visible { outline: 3px solid #ff8fb8; outline-offset: 2px; }
+.admin a.btn:focus-visible { outline: 3px solid color-mix(in srgb, var(--brand) 55%, #fff); outline-offset: 2px; }
 .admin button.primary {
-  border-color: var(--pink);
-  background: linear-gradient(135deg, #d92b70, #b81e5b);
+  border-color: var(--brand);
+  background: linear-gradient(135deg, var(--brand), var(--brand-strong));
   color: #fff;
-  box-shadow: 0 4px 12px rgba(201, 32, 99, .25);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--brand) 28%, transparent);
 }
 .admin button.primary:hover:not(:disabled) { filter: brightness(1.06); }
 .admin button.ghost,
 .admin a.btn.ghost {
   background: #fff;
-  border-color: #f4a9c4;
-  color: #b81e5b;
+  border-color: var(--field-line);
+  color: var(--brand-strong);
   box-shadow: none;
 }
 .admin button.ghost:hover:not(:disabled),
-.admin a.btn.ghost:hover { background: #fff0f5; border-color: #f48fb1; }
+.admin a.btn.ghost:hover { background: var(--soft); border-color: var(--bg-c); }
 .admin button.block { width: 100%; }
 
 /* Login */
@@ -672,10 +892,10 @@ const storageLine = computed(() => {
 .login-icon { font-size: 2.4rem; line-height: 1; }
 .login-panel h2 {
   margin: 6px 0 6px;
-  font-family: 'Mountains of Christmas', cursive;
+  font-family: var(--display-font);
   font-size: 2.2rem;
   line-height: 1.05;
-  color: #b81e5b;
+  color: var(--brand-strong);
 }
 .hint { margin: 0; font-size: .86rem; line-height: 1.5; color: var(--muted); }
 .login-form { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; text-align: left; }
@@ -692,7 +912,7 @@ const storageLine = computed(() => {
   border: none;
   border-radius: 10px;
   background: var(--soft);
-  color: #b81e5b;
+  color: var(--brand-strong);
   font-size: .78rem;
 }
 .admin .pw-toggle:hover { background: var(--line); }
@@ -702,12 +922,12 @@ const storageLine = computed(() => {
 .admin-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 2px; }
 .admin-head h2 {
   margin: 0;
-  font-family: 'Mountains of Christmas', cursive;
+  font-family: var(--display-font);
   font-size: 1.9rem;
   line-height: 1;
-  color: #b81e5b;
+  color: var(--brand-strong);
 }
-.admin-head .sub { margin: 3px 0 0; font-size: .8rem; font-weight: 600; color: #b0517a; }
+.admin-head .sub { margin: 3px 0 0; font-size: .8rem; font-weight: 600; color: var(--muted); }
 .admin .icon-btn {
   width: 42px;
   height: 42px;
@@ -727,9 +947,9 @@ const storageLine = computed(() => {
   background: #fff;
   border: 1.5px solid var(--line);
   border-radius: 16px;
-  box-shadow: 0 4px 12px rgba(184, 30, 91, .05);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--brand-strong) 8%, transparent);
 }
-.stat b { display: block; font-size: 1.3rem; line-height: 1.1; color: var(--pink); }
+.stat b { display: block; font-size: 1.3rem; line-height: 1.1; color: var(--brand); }
 .stat span {
   display: block;
   margin-top: 3px;
@@ -740,15 +960,15 @@ const storageLine = computed(() => {
   text-transform: uppercase;
   color: var(--muted);
 }
-.stat small { display: block; margin-top: 3px; font-size: .68rem; font-weight: 600; color: #b87890; }
+.stat small { display: block; margin-top: 3px; font-size: .68rem; font-weight: 600; color: var(--muted); }
 
 /* Panels */
 .panel {
-  background: #fffafc;
+  background: color-mix(in srgb, var(--soft) 15%, #fff);
   border: 1.5px solid var(--line);
   border-radius: 22px;
   padding: 16px;
-  box-shadow: 0 8px 24px rgba(184, 30, 91, .08);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--brand-strong) 11%, transparent);
 }
 .panel-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .step {
@@ -760,17 +980,18 @@ const storageLine = computed(() => {
   flex: none;
   border-radius: 10px;
   background: var(--soft);
-  color: var(--pink);
+  color: var(--brand);
   font-size: .82rem;
   font-weight: 700;
 }
-.panel-head h3 { margin: 0; font-size: 1.02rem; font-weight: 700; letter-spacing: -.01em; color: var(--deep); }
+.panel-head h3 { margin: 0; font-size: 1.02rem; font-weight: 700; letter-spacing: -.01em; color: var(--brand-strong); }
+.panel-head .unsaved { margin-left: auto; }
 .count-pill {
   margin-left: auto;
   padding: 2px 10px;
   border-radius: 99px;
   background: var(--soft);
-  color: #b81e5b;
+  color: var(--brand-strong);
   font-size: .78rem;
   font-weight: 700;
 }
@@ -778,13 +999,38 @@ const storageLine = computed(() => {
   margin: 0;
   padding: 18px 12px;
   text-align: center;
-  background: #fff0f5;
-  border: 1.5px dashed #f8bcd1;
+  background: var(--bg-a);
+  border: 1.5px dashed var(--field-line);
   border-radius: 14px;
   color: var(--muted);
   font-size: .85rem;
   line-height: 1.5;
 }
+
+/* Theme */
+.preset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+.admin .preset-btn {
+  min-height: 40px;
+  padding: 4px 8px;
+  border: 2px solid var(--field-line);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--brand-strong);
+  font-size: .8rem;
+  line-height: 1.2;
+  white-space: normal;
+  box-shadow: none;
+}
+.admin .preset-btn:hover:not(:disabled) { background: var(--soft); border-color: var(--bg-c); }
+.admin .preset-btn.active,
+.admin .preset-btn.active:hover:not(:disabled) { background: var(--brand); border-color: var(--brand); color: #fff; }
+.theme-fields { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.emoji-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.theme-fields textarea { width: 100%; }
+.placeholder-hint { margin-top: -2px; }
+.placeholder-hint code { font-size: .78rem; font-weight: 700; color: var(--brand-strong); }
+.theme-actions { display: flex; gap: 8px; margin-top: 12px; }
+.theme-actions button { flex: 1; min-width: 0; }
 
 /* Wheel title */
 .title-form { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
@@ -811,11 +1057,11 @@ const storageLine = computed(() => {
   height: 46px;
   padding: 2px;
   background: #fff;
-  border: 2px solid #f8bcd1;
+  border: 2px solid var(--field-line);
   border-radius: 14px;
   transition: border-color .15s, box-shadow .15s;
 }
-.stepper:focus-within { border-color: var(--pink); box-shadow: 0 0 0 4px rgba(201, 32, 99, .14); }
+.stepper:focus-within { border-color: var(--brand); box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 16%, transparent); }
 .admin .stepper input {
   flex: 1;
   width: 100%;
@@ -838,7 +1084,7 @@ const storageLine = computed(() => {
   border: none;
   border-radius: 10px;
   background: var(--soft);
-  color: #b81e5b;
+  color: var(--brand-strong);
   font-size: 1.15rem;
   line-height: 1;
 }
@@ -854,13 +1100,13 @@ const storageLine = computed(() => {
   margin-bottom: 10px;
   padding: 8px 12px;
   border-radius: 12px;
-  background: #fff0f5;
+  background: var(--bg-a);
   font-size: .83rem;
   font-weight: 600;
   color: var(--muted);
 }
-.prize-summary b { color: var(--pink); font-weight: 700; }
-.unsaved { font-size: .72rem; font-weight: 700; color: #c92063; white-space: nowrap; }
+.prize-summary b { color: var(--brand); font-weight: 700; }
+.unsaved { font-size: .72rem; font-weight: 700; color: var(--brand); white-space: nowrap; }
 .prize-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .prize-row {
   display: flex;
@@ -884,19 +1130,19 @@ const storageLine = computed(() => {
 .admin .mini-field input { height: 42px; padding: 0 10px; border-radius: 12px; }
 .prize-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .line-total { font-size: .8rem; font-weight: 600; color: var(--muted); }
-.line-total b { margin-left: 2px; font-size: .95rem; font-weight: 700; color: #b81e5b; }
+.line-total b { margin-left: 2px; font-size: .95rem; font-weight: 700; color: var(--brand-strong); }
 .admin .remove-btn {
   min-height: 34px;
   height: 34px;
   padding: 0 12px;
   border: 1.5px solid var(--line);
   border-radius: 10px;
-  background: #fff0f5;
-  color: #b81e5b;
+  background: var(--bg-a);
+  color: var(--brand-strong);
   font-size: .76rem;
   box-shadow: none;
 }
-.admin .remove-btn:hover:not(:disabled) { background: #ffe0ea; border-color: #f4a9c4; }
+.admin .remove-btn:hover:not(:disabled) { background: var(--soft); border-color: var(--bg-c); }
 .prize-actions { display: flex; gap: 8px; }
 .prize-actions button { flex: 1; min-width: 0; padding: 0 10px; }
 
@@ -910,7 +1156,7 @@ const storageLine = computed(() => {
   background: #fff;
   border: 1.5px solid var(--line);
   border-radius: 16px;
-  box-shadow: 0 4px 12px rgba(184, 30, 91, .05);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--brand-strong) 8%, transparent);
 }
 .player-top { display: flex; align-items: center; gap: 9px; }
 .avatar {
@@ -920,10 +1166,10 @@ const storageLine = computed(() => {
   width: 38px;
   height: 38px;
   flex: none;
-  border: 1.5px solid #f8bcd1;
+  border: 1.5px solid var(--field-line);
   border-radius: 50%;
   background: linear-gradient(135deg, var(--line), var(--soft));
-  color: #b81e5b;
+  color: var(--brand-strong);
   font-size: .9rem;
   font-weight: 700;
 }
@@ -965,7 +1211,7 @@ const storageLine = computed(() => {
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
-.spin-count.none { color: #a0808c; }
+.spin-count.none { color: var(--muted); }
 .wins { display: flex; flex-direction: column; gap: 6px; }
 .wins-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .wins-label {
@@ -975,12 +1221,12 @@ const storageLine = computed(() => {
   text-transform: uppercase;
   color: var(--muted);
 }
-.wins-total { font-size: .72rem; font-weight: 700; color: #b87890; white-space: nowrap; }
+.wins-total { font-size: .72rem; font-weight: 700; color: var(--muted); white-space: nowrap; }
 .wins-total b {
   margin-left: 3px;
   font-size: .95rem;
   font-weight: 700;
-  color: var(--pink);
+  color: var(--brand);
   font-variant-numeric: tabular-nums;
 }
 .win-chips { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -988,47 +1234,53 @@ const storageLine = computed(() => {
   padding: 2px 8px;
   border: 1px solid var(--line);
   border-radius: 99px;
-  background: #fff0f5;
-  color: #b81e5b;
+  background: var(--bg-a);
+  color: var(--brand-strong);
   font-size: .75rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.wins-none { font-size: .79rem; font-style: italic; color: #b87890; }
+.wins-none { font-size: .79rem; font-style: italic; color: var(--muted); }
+.pay-block { display: flex; flex-direction: column; gap: 8px; }
 .pay-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .pay-pill {
   display: inline-flex;
   align-items: center;
   padding: 3px 9px;
-  border: 1.5px solid var(--pink);
+  border: 1.5px solid var(--unpaid-line);
   border-radius: 99px;
-  background: #fff;
-  color: var(--pink);
+  background: var(--unpaid-soft);
+  color: var(--unpaid);
   font-size: .72rem;
   font-weight: 700;
   line-height: 1.3;
 }
-.pay-pill.partial { border-color: #d98a12; background: #fff8e6; color: #9a6400; }
-.pay-pill.paid { border-color: #1e7a45; background: #1e7a45; color: #fff; }
-.admin .pay-btn { min-height: 34px; height: 34px; margin-left: auto; padding: 0 11px; border-radius: 10px; font-size: .76rem; }
+.pay-pill.partial { border-color: var(--partial-line); background: var(--partial-soft); color: var(--partial); }
+.pay-pill.paid { border-color: var(--paid); background: var(--paid); color: #fff; }
+.pay-quick { display: flex; gap: 6px; margin-left: auto; }
+.admin button.pay-btn { min-height: 34px; height: 34px; padding: 0 10px; border-radius: 10px; font-size: .74rem; }
+.paid-form { display: flex; align-items: flex-end; gap: 6px; }
+.paid-field { flex: 1; min-width: 0; }
+.admin .paid-field input { height: 38px; padding: 0 10px; border-radius: 12px; }
+.admin button.pay-save { min-height: 38px; height: 38px; padding: 0 12px; border-radius: 12px; font-size: .78rem; flex: none; }
 .player-actions { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 6px; }
 .player-actions button,
 .player-actions a.btn { min-height: 40px; padding: 0 6px; border-radius: 12px; font-size: .82rem; }
 .admin .player-actions .remove-player {
   border-color: transparent;
   background: transparent;
-  color: #a34d70;
+  color: var(--muted);
   box-shadow: none;
 }
 .admin .player-actions .remove-player:hover:not(:disabled) {
-  background: #fff0f3;
-  border-color: #f4c9d6;
-  color: #9c0f33;
+  background: var(--unpaid-soft);
+  border-color: var(--unpaid-line);
+  color: var(--unpaid);
 }
 .admin .copy-btn.done {
-  border-color: #1e7a45;
-  background: #1e7a45;
-  box-shadow: 0 4px 12px rgba(30, 122, 69, .25);
+  border-color: var(--paid);
+  background: var(--paid);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--paid) 30%, transparent);
 }
 
 /* Export */
@@ -1037,32 +1289,32 @@ const storageLine = computed(() => {
 
 /* Controls */
 .controls { display: flex; flex-direction: column; gap: 10px; }
-.controls h3 { margin: 0; font-size: .95rem; color: var(--deep); }
+.controls h3 { margin: 0; font-size: .95rem; color: var(--brand-strong); }
 .storage-line {
   margin: 0;
   font-size: .74rem;
   font-weight: 600;
   line-height: 1.4;
-  color: #b87890;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .controls-actions { display: flex; gap: 8px; }
 .controls-actions button { flex: 1; min-width: 0; padding: 0 10px; }
-.admin .danger-btn { color: #a8103c; border-color: #f4b6c8; }
-.admin .danger-btn:hover:not(:disabled) { background: #fff0f3; border-color: #e98aa6; }
+.admin .danger-btn { color: var(--unpaid); border-color: var(--unpaid-line); }
+.admin .danger-btn:hover:not(:disabled) { background: var(--unpaid-soft); border-color: var(--unpaid-line); }
 .admin .logout-link {
   min-height: 36px;
   padding: 0;
   border: none;
   background: transparent;
-  color: #b87890;
+  color: var(--muted);
   font-size: .8rem;
   font-weight: 600;
   text-decoration: underline;
   box-shadow: none;
 }
-.admin .logout-link:hover { color: #b81e5b; background: transparent; }
+.admin .logout-link:hover { color: var(--brand-strong); background: transparent; }
 
 /* Alert + toast */
 .alert {
@@ -1071,10 +1323,10 @@ const storageLine = computed(() => {
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
-  border: 1.5px solid #ff9ab8;
+  border: 1.5px solid var(--unpaid-line);
   border-radius: 14px;
-  background: #ffe8ee;
-  color: #9c0f33;
+  background: var(--unpaid-soft);
+  color: var(--unpaid);
   font-size: .85rem;
   font-weight: 700;
   line-height: 1.35;
@@ -1087,8 +1339,8 @@ const storageLine = computed(() => {
   flex: none;
   border: none;
   border-radius: 9px;
-  background: #ffffffaa;
-  color: #9c0f33;
+  background: rgba(255, 255, 255, .67);
+  color: var(--unpaid);
   font-size: .8rem;
   box-shadow: none;
 }
@@ -1101,12 +1353,12 @@ const storageLine = computed(() => {
   max-width: calc(100vw - 32px);
   padding: 10px 18px;
   border-radius: 99px;
-  background: var(--deep);
+  background: var(--brand-strong);
   color: #fff;
   font-size: .85rem;
   font-weight: 700;
   text-align: center;
-  box-shadow: 0 8px 24px rgba(138, 15, 66, .35);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--brand-strong) 35%, transparent);
   transform: translateX(-50%);
 }
 .toast-enter-active,
