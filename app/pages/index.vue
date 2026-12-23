@@ -320,6 +320,18 @@ const unpaidCount = computed(() => players.value.filter(p => playerBalance(p) > 
 const exporting = ref(false)
 const rowsCount = computed(() => rows.value.reduce((a, r) => a + Math.max(0, Math.floor(Number(r.pcs) || 0)), 0))
 const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price) || 0) * (Number(r.pcs) || 0), 0))
+const storageLine = computed(() => {
+  const info = state.value?.storage
+  if (!info?.dbFingerprint) return ''
+  const revision = Math.max(0, Math.floor(Number(state.value?.revision) || 0))
+  const raw = state.value?.updatedAt
+  let updated = 'never'
+  if (raw) {
+    const d = new Date(raw)
+    updated = Number.isNaN(d.getTime()) ? 'unknown' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  }
+  return `DB ${info.dbFingerprint} · rev ${revision} · updated ${updated}`
+})
 </script>
 
 <template>
@@ -547,6 +559,7 @@ const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price
       <section class="panel controls">
         <h3>Game controls</h3>
         <p class="hint">Refresh syncs the latest spins. Reset deletes all players and refills the prizes.</p>
+        <p v-if="storageLine" class="storage-line" :title="`Redis key: ${state.storage?.key ?? 'xmas:state'}`">{{ storageLine }}</p>
         <div class="controls-actions">
           <button type="button" class="ghost" :disabled="!!loading" @click="refresh">↻ Refresh</button>
           <button type="button" class="ghost danger-btn" :disabled="!!loading" @click="reset">Reset game</button>
@@ -1010,6 +1023,15 @@ const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price
 /* Controls */
 .controls { display: flex; flex-direction: column; gap: 10px; }
 .controls h3 { margin: 0; font-size: .95rem; color: var(--deep); }
+.storage-line {
+  margin: 0;
+  font-size: .74rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #b87890;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
 .controls-actions { display: flex; gap: 8px; }
 .controls-actions button { flex: 1; min-width: 0; padding: 0 10px; }
 .admin .danger-btn { color: #a8103c; border-color: #f4b6c8; }

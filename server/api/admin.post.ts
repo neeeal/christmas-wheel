@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 
 export default defineEventHandler(async (event) => {
+  setResponseHeader(event, 'Cache-Control', 'no-store')
   const body = await readBody(event)
   const secret = process.env.ADMIN_PASSWORD
   if (!secret || body.password !== secret) throw createError({ statusCode: 401, statusMessage: 'Wrong password' })
 
-  if (body.action === 'list') return read()
-  return mutate((s) => {
+  if (body.action === 'list') return { ...(await read()), storage: storageInfo() }
+  const state = await mutate((s) => {
     if (body.action === 'add') {
       const name = String(body.name || '').trim()
       const spins = Math.floor(Number(body.spins))
@@ -50,5 +51,6 @@ export default defineEventHandler(async (event) => {
       s.title = title
     }
     return s
-  })
+  }, { backup: body.action === 'reset' })
+  return { ...state, storage: storageInfo() }
 })

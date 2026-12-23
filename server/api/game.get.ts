@@ -1,4 +1,5 @@
 export default defineEventHandler(async (event) => {
+  setResponseHeader(event, 'Cache-Control', 'no-store')
   const { id } = getQuery(event)
   const s = await read()
   const player = s.players[String(id)]
