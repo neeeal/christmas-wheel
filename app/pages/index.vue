@@ -136,12 +136,13 @@ function initials(n: string) {
   return (n || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]?.toUpperCase() ?? '').join('') || '?'
 }
 
+const playerTotalWon = (p: any) => (p.wins ?? []).reduce((a: number, b: number) => a + b, 0)
 const players = computed(() => Object.entries<any>(state.value?.players ?? {}).map(([id, p]) => ({ id, ...p })))
 const poolCount = computed(() => state.value?.pool?.length ?? 0)
 const poolTotal = computed(() => (state.value?.pool ?? []).reduce((a: number, b: number) => a + b, 0))
 const spinsLeft = computed(() => players.value.reduce((a, p) => a + (Number(p.spins) || 0), 0))
 const totalWonCount = computed(() => players.value.reduce((a, p) => a + (p.wins?.length ?? 0), 0))
-const totalWonValue = computed(() => players.value.reduce((a, p) => a + (p.wins ?? []).reduce((x: number, y: number) => x + y, 0), 0))
+const totalWonValue = computed(() => players.value.reduce((a, p) => a + playerTotalWon(p), 0))
 const rowsCount = computed(() => rows.value.reduce((a, r) => a + Math.max(0, Math.floor(Number(r.pcs) || 0)), 0))
 const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price) || 0) * (Number(r.pcs) || 0), 0))
 </script>
@@ -206,9 +207,9 @@ const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price
           <small>{{ spinsLeft }} spins left</small>
         </div>
         <div class="stat">
-          <b>{{ totalWonCount }}</b>
-          <span>Won</span>
-          <small>₱{{ totalWonValue }}</small>
+          <b>₱{{ totalWonValue }}</b>
+          <span>Total won</span>
+          <small>{{ totalWonCount }} prize{{ totalWonCount === 1 ? '' : 's' }} overall</small>
         </div>
       </div>
 
@@ -309,6 +310,10 @@ const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price
                 <span v-for="(w, i) in p.wins" :key="i" class="win-chip">🎁 ₱{{ w }}</span>
               </template>
               <span v-else class="wins-none">No prizes won yet</span>
+            </div>
+            <div class="player-total">
+              <span>Total won</span>
+              <b>₱{{ playerTotalWon(p) }}</b>
             </div>
             <div class="spin-adjust">
               <span class="field-label">Adjust spins</span>
@@ -732,6 +737,24 @@ const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price
   font-weight: 700;
 }
 .wins-none { font-size: .79rem; font-style: italic; color: #b87890; }
+.player-total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: 12px;
+  background: #fff0f5;
+  border: 1px solid var(--line);
+}
+.player-total span {
+  font-size: .66rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.player-total b { font-size: .95rem; font-weight: 700; color: var(--pink); }
 .spin-adjust { display: flex; flex-direction: column; max-width: 150px; }
 .spin-adjust .field-label { margin-bottom: 4px; }
 .spin-count {
