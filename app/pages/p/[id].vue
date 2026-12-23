@@ -1,14 +1,17 @@
 <script setup lang="ts">
+import { DEFAULT_THEME, normalizeTheme, paymentSummary, renderClaim, resolveTheme, type Theme } from '#shared/utils/theme'
+
 const id = useRoute().params.id as string
 const wheelTitle = useState('wheel-title', () => 'Merry Christmas Spin the Wheel')
+const theme = useState<Theme>('theme', () => normalizeTheme(DEFAULT_THEME))
+const resolved = computed(() => resolveTheme(theme.value))
 const pool = ref<number[]>([]), player = ref<any>(null)
 const angle = ref(0), busy = ref(false), prize = ref<number | null>(null)
 const error = ref(''), method = ref('GCash')
-const colors = ['#e8467c', '#ffd1e0', '#b81e5b', '#fff5f8']
 const methods = ['GCash', 'Maya', 'MariBank', 'QR Code']
 const methodHint = computed(() => method.value === 'QR Code'
-  ? 'After sending the screenshot, share your QR code with Kim directly in the chat.'
-  : `After sending the screenshot, share your ${method.value} details with Kim directly in the chat.`)
+  ? `After sending the screenshot, share your QR code with ${resolved.value.hostName} directly in the chat.`
+  : `After sending the screenshot, share your ${method.value} details with ${resolved.value.hostName} directly in the chat.`)
 
 async function load() {
   if (busy.value) return
@@ -17,6 +20,7 @@ async function load() {
     if (busy.value) return
     pool.value = d.pool; player.value = d.player
     if (d.title) wheelTitle.value = d.title
+    if (d.theme) theme.value = normalizeTheme(d.theme)
   } catch (e: any) { error.value = e.data?.statusMessage || 'Cannot connect' }
 }
 let timer: any
@@ -29,9 +33,10 @@ const point = (deg: number, r: number) => {
 }
 const slices = computed(() => {
   const step = 360 / pool.value.length
+  const { wheel, wheelText } = resolved.value.colors
   return pool.value.map((value, i) => ({
-    value, mid: (i + 0.5) * step, fill: colors[i % 4],
-    text: i % 2 ? '#8a0f42' : '#fff',
+    value, mid: (i + 0.5) * step, fill: wheel[i % 4] ?? wheel[0],
+    text: i % 2 ? wheelText[1] : wheelText[0],
     d: pool.value.length === 1
       ? 'M 0 -100 A 100 100 0 1 1 -0.01 -100 Z'
       : `M 0 0 L ${point(i * step, 100)} A 100 100 0 0 1 ${point((i + 1) * step, 100)} Z`
@@ -52,19 +57,24 @@ async function spin() {
   } catch (e: any) { error.value = e.data?.statusMessage || 'Try again'; busy.value = false; load() }
 }
 
-const total = computed(() => (player.value?.wins ?? []).reduce((a: number, b: number) => a + b, 0))
-const message = computed(() => {
-  const lines = [
-    `Hi Kim! 🎄 I won ₱${total.value} in the ${wheelTitle.value}!`,
-    `Name: ${player.value?.name}`,
-    `Receive via: ${method.value}`,
-  ]
-  lines.push(method.value === 'QR Code'
-    ? 'I will send my QR code to you directly.'
-    : `I will send my ${method.value} details to you directly.`)
-  lines.push('Thank you so much and warm regards! 💗')
-  return lines.join('\n')
-})
+const payment = computed(() => paymentSummary(player.value?.wins, player.value?.paidAmount))
+const total = computed(() => payment.value.total)
+const methodLine = computed(() => method.value === 'QR Code'
+  ? 'I will send my QR code to you directly.'
+  : `I will send my ${method.value} details to you directly.`)
+const message = computed(() => renderClaim(resolved.value.claimTemplate, {
+  host: resolved.value.hostName,
+  name: player.value?.name ?? '',
+  amount: total.value,
+  title: wheelTitle.value,
+  method: method.value,
+  methodLine: methodLine.value,
+  emoji: resolved.value.emoji.wheel
+}))
+const confettiColor = (n: number) => {
+  const palette = resolved.value.colors.wheel
+  return palette[n % palette.length] ?? palette[0]
+}
 
 const show = ref(false)
 watch(prize, v => { if (v) show.value = true })
@@ -75,9 +85,9 @@ watch(prize, v => { if (v) show.value = true })
   <template v-if="player">
     <h2>Hi {{ player.name }}! You have {{ player.spins }} spin{{ player.spins === 1 ? '' : 's' }}</h2>
     <div class="stage">
-      <span class="pointer">🔻</span>
+      <span class="pointer">{{ resolved.emoji.pointer }}</span>
       <svg viewBox="-108 -108 216 216" role="img" aria-label="Prize wheel">
-        <circle r="106" fill="#8a0f42" />
+        <circle r="106" :fill="resolved.colors.brandStrong" />
         <g class="wheel" :style="{ transform: `rotate(${angle}deg)` }">
           <g v-for="(s, i) in slices" :key="i">
             <path :d="s.d" :fill="s.fill" />
@@ -85,7 +95,7 @@ watch(prize, v => { if (v) show.value = true })
           </g>
         </g>
         <circle v-for="n in 16" :key="'l' + n" class="bulb" :cx="103 * Math.cos(n * Math.PI / 8)" :cy="103 * Math.sin(n * Math.PI / 8)" r="2.5" :style="{ animationDelay: (n % 2) * 0.5 + 's' }" />
-        <circle r="18" fill="#fff" /><text y="8" font-size="22" text-anchor="middle">🎄</text>
+        <circle r="18" fill="#fff" /><text y="8" font-size="22" text-anchor="middle">{{ resolved.emoji.wheel }}</text>
       </svg>
     </div>
     <button class="big" :disabled="busy || player.spins < 1 || !pool.length" @click="spin">
@@ -94,29 +104,50 @@ watch(prize, v => { if (v) show.value = true })
 
     <section v-if="player.wins.length && !busy" class="card">
       <h2>Your prizes</h2>
-      <p><span v-for="(w, i) in player.wins" :key="i" class="chip">🎁 ₱{{ w }}</span></p>
+      <p><span v-for="(w, i) in player.wins" :key="i" class="chip">{{ resolved.emoji.prize }} ₱{{ w }}</span></p>
+      <p v-if="payment.status !== 'none'" class="pay-status" :class="payment.status">
+        <template v-if="payment.status === 'paid'">✓ Payment sent</template>
+        <template v-else-if="payment.status === 'partial'">Partial · ₱{{ payment.paid }} of ₱{{ payment.total }} sent · ₱{{ payment.remaining }} remaining</template>
+        <template v-else>Payment not sent yet</template>
+      </p>
       <button class="ghost" @click="prize = player.wins.at(-1); show = true">Show claim details</button>
     </section>
   </template>
 
   <div v-if="show" class="overlay" @click.self="show = false">
-    <i v-for="n in 30" :key="n" class="confetti" :style="{ left: (n * 31 % 100) + '%', background: colors[n % 3], animationDelay: (n % 10) * 0.15 + 's' }" />
+    <i v-for="n in 30" :key="n" class="confetti" :style="{ left: (n * 31 % 100) + '%', background: confettiColor(n), animationDelay: (n % 10) * 0.15 + 's' }" />
     <div class="card pop" role="dialog" aria-modal="true">
       <h2>Congratulations, {{ player.name }}!</h2>
       <p class="amount">₱{{ total }}</p>
-      <p>Choose how you want to receive your prize, then <b>take a screenshot of this and send it directly to Kim</b>.</p>
+      <p>Choose how you want to receive your prize, then <b>take a screenshot of this and send it directly to {{ resolved.hostName }}</b>.</p>
       <select v-model="method" aria-label="Receive your prize via">
         <option v-for="m in methods" :key="m" :value="m">{{ m }}</option>
       </select>
       <p class="claim-hint">{{ methodHint }}</p>
       <pre>{{ message }}</pre>
       <p class="tap-hint">Tap anywhere outside this card to close</p>
-      <p>Warm regards,<br>K&amp;N 💗</p>
+      <p class="signoff">{{ resolved.signOff }}</p>
     </div>
   </div>
 </template>
 
 <style scoped>
-.claim-hint { margin: 8px 0 2px; font-size: .86rem; line-height: 1.4; color: #8a0f42; }
-.tap-hint { margin: 12px 0 0; font-size: .8rem; color: #b0607f; }
+.claim-hint { margin: 8px 0 2px; font-size: .86rem; line-height: 1.4; color: var(--brand-strong); }
+.tap-hint { margin: 12px 0 0; font-size: .8rem; color: var(--muted); }
+.signoff { white-space: pre-line; }
+.pay-status {
+  display: inline-flex;
+  align-items: center;
+  margin: 8px 0 10px;
+  padding: 5px 12px;
+  border: 1.5px solid var(--unpaid-line);
+  border-radius: 99px;
+  background: var(--unpaid-soft);
+  color: var(--unpaid);
+  font-size: .82rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.pay-status.partial { border-color: var(--partial-line); background: var(--partial-soft); color: var(--partial); }
+.pay-status.paid { border-color: var(--paid); background: var(--paid); color: #fff; }
 </style>
