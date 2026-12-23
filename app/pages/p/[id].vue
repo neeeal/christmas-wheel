@@ -95,7 +95,7 @@ watch(prize, v => { if (v) show.value = true })
           </g>
         </g>
         <circle v-for="n in 16" :key="'l' + n" class="bulb" :cx="103 * Math.cos(n * Math.PI / 8)" :cy="103 * Math.sin(n * Math.PI / 8)" r="2.5" :style="{ animationDelay: (n % 2) * 0.5 + 's' }" />
-        <circle r="18" fill="#fff" /><text y="8" font-size="22" text-anchor="middle">{{ resolved.emoji.wheel }}</text>
+        <circle r="18" fill="#fff" /><text y="0" font-size="22" text-anchor="middle" dominant-baseline="central" alignment-baseline="central">{{ resolved.emoji.wheel }}</text>
       </svg>
     </div>
     <button class="big" :disabled="busy || player.spins < 1 || !pool.length" @click="spin">
