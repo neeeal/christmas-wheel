@@ -1,72 +1,784 @@
 <script setup lang="ts">
-const password = ref(''), name = ref(''), spins = ref(1)
+const password = ref(''), name = ref(''), spins = ref<number | string>(1)
 const state = ref<any>(null), error = ref(''), copied = ref('')
-const rows = ref<{ price: number; pcs: number }[]>([])
+const rows = ref<{ price: number | string; pcs: number | string }[]>([])
+const rowsDirty = ref(false)
+const loading = ref('')
+const showPassword = ref(false)
+const toast = ref('')
+let toastTimer: ReturnType<typeof setTimeout> | undefined
 
-function syncRows() {
+function notify(msg: string) {
+  toast.value = msg
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => (toast.value = ''), 2200)
+}
+onUnmounted(() => clearTimeout(toastTimer))
+
+function syncRows(force = false) {
+  if (!force && rowsDirty.value) return
   const counts = new Map<number, number>()
   for (const p of state.value?.pool ?? []) counts.set(p, (counts.get(p) ?? 0) + 1)
   rows.value = [...counts].map(([price, pcs]) => ({ price, pcs }))
+  rowsDirty.value = false
 }
+
 async function call(action: string, extra = {}) {
+  loading.value = action
   try {
-    state.value = await $fetch('/api/admin', { method: 'POST', body: { password: password.value, action, ...extra } })
+    const data = await $fetch<any>('/api/admin', { method: 'POST', body: { password: password.value, action, ...extra } })
+    state.value = data
     error.value = ''
-    syncRows()
+    if (action === 'prizes' || action === 'reset') syncRows(true)
+    else syncRows(false)
     return true
-  } catch (e: any) { error.value = e.data?.statusMessage || 'Something went wrong' }
+  } catch (e: any) {
+    error.value = e.data?.statusMessage || 'Something went wrong'
+    return false
+  } finally {
+    loading.value = ''
+  }
 }
-async function add() { if (await call('add', { name: name.value, spins: spins.value })) name.value = '' }
-const savePrizes = () => call('prizes', {
-  prizes: rows.value.flatMap(r => Array(Math.max(0, Math.floor(Number(r.pcs) || 0))).fill(Number(r.price) || 0))
-})
+
+async function login() {
+  if (!password.value) { error.value = 'Enter the host password'; return }
+  await call('list')
+}
+
+async function refresh() {
+  if (await call('list')) notify('Dashboard refreshed')
+}
+
+function logout() {
+  state.value = null
+  password.value = ''
+  rows.value = []
+  rowsDirty.value = false
+  error.value = ''
+}
+
+function changeSpins(delta: number) {
+  const current = Math.floor(Number(spins.value) || 1)
+  spins.value = Math.max(1, current + delta)
+}
+
+async function add() {
+  const trimmed = name.value.trim()
+  const spinCount = Math.floor(Number(spins.value) || 0)
+  if (!trimmed) { error.value = 'Enter a player name'; return }
+  if (!(spinCount >= 1)) { error.value = 'Spins must be at least 1'; return }
+  if (await call('add', { name: trimmed, spins: spinCount })) {
+    name.value = ''
+    spins.value = 1
+    notify(`${trimmed} added`)
+  }
+}
+
+function addRow() {
+  rows.value.push({ price: 50, pcs: 1 })
+  rowsDirty.value = true
+}
+
+function removeRow(index: number) {
+  rows.value.splice(index, 1)
+  rowsDirty.value = true
+}
+
+async function savePrizes() {
+  if (!rows.value.length) { error.value = 'Add at least one prize first'; return }
+  const clean = rows.value.map(r => ({ price: Math.floor(Number(r.price) || 0), pcs: Math.floor(Number(r.pcs) || 0) }))
+  if (clean.some(r => r.price < 1 || r.pcs < 1)) {
+    error.value = 'Each prize needs a price and quantity of 1 or more'
+    return
+  }
+  const prizes = clean.flatMap(r => Array(r.pcs).fill(r.price))
+  if (await call('prizes', { prizes })) notify('Prizes saved')
+}
+
 async function copy(id: string) {
-  await navigator.clipboard.writeText(`${location.origin}/p/${id}`)
-  copied.value = id
+  try {
+    await navigator.clipboard.writeText(`${location.origin}/p/${id}`)
+    copied.value = id
+    notify('Link copied!')
+    setTimeout(() => { if (copied.value === id) copied.value = '' }, 2000)
+  } catch {
+    error.value = 'Could not copy the link — open the player page and copy the URL instead'
+  }
 }
-const reset = () => confirm('Delete all players and refill the prizes?') && call('reset')
+
+async function removePlayer(id: string, playerName: string) {
+  if (!confirm(`Remove ${playerName}? Their link and prizes won will be deleted.`)) return
+  if (await call('remove', { id })) notify(`${playerName} removed`)
+}
+
+async function reset() {
+  if (!confirm('Delete all players and refill the prizes?')) return
+  if (await call('reset')) notify('Game reset')
+}
+
+function initials(n: string) {
+  return (n || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]?.toUpperCase() ?? '').join('') || '?'
+}
+
+const players = computed(() => Object.entries<any>(state.value?.players ?? {}).map(([id, p]) => ({ id, ...p })))
+const poolCount = computed(() => state.value?.pool?.length ?? 0)
+const poolTotal = computed(() => (state.value?.pool ?? []).reduce((a: number, b: number) => a + b, 0))
+const spinsLeft = computed(() => players.value.reduce((a, p) => a + (Number(p.spins) || 0), 0))
+const totalWonCount = computed(() => players.value.reduce((a, p) => a + (p.wins?.length ?? 0), 0))
+const totalWonValue = computed(() => players.value.reduce((a, p) => a + (p.wins ?? []).reduce((x: number, y: number) => x + y, 0), 0))
+const rowsCount = computed(() => rows.value.reduce((a, r) => a + Math.max(0, Math.floor(Number(r.pcs) || 0)), 0))
+const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price) || 0) * (Number(r.pcs) || 0), 0))
 </script>
 
 <template>
-  <section class="card">
-    <template v-if="!state">
+  <section class="admin">
+    <div v-if="error" class="alert" role="alert">
+      <span>⚠️ {{ error }}</span>
+      <button type="button" class="alert-close" aria-label="Dismiss error" @click="error = ''">✕</button>
+    </div>
+
+    <form v-if="!state" class="panel login-panel" @submit.prevent="login">
+      <div class="login-icon" aria-hidden="true">🎁</div>
       <h2>Host login</h2>
-      <input v-model="password" type="password" placeholder="Password" @keyup.enter="call('list')">
-      <button @click="call('list')">Open host panel</button>
-    </template>
+      <p class="hint">Enter the host password to manage players and prizes.</p>
+      <div class="login-form">
+        <div class="pw-wrap">
+          <input
+            v-model="password"
+            :type="showPassword ? 'text' : 'password'"
+            placeholder="Host password"
+            autocomplete="current-password"
+            aria-label="Host password"
+            :disabled="loading === 'list'"
+          >
+          <button type="button" class="pw-toggle" :aria-pressed="showPassword" @click="showPassword = !showPassword">
+            {{ showPassword ? 'Hide' : 'Show' }}
+          </button>
+        </div>
+        <button type="submit" class="primary block" :disabled="loading === 'list' || !password">
+          {{ loading === 'list' ? 'Checking…' : 'Open host panel' }}
+        </button>
+      </div>
+    </form>
+
     <template v-else>
-      <h2>Add a player</h2>
-      <input v-model="name" placeholder="Player name">
-      <div class="add-player">
-        <label class="spins">Spins <input v-model.number="spins" type="number" min="1"></label>
-        <button @click="add">Create link</button>
+      <header class="admin-head">
+        <div>
+          <h2>Host panel</h2>
+          <p class="sub">Manage players &amp; prizes</p>
+        </div>
+        <button
+          type="button"
+          class="ghost icon-btn"
+          :class="{ spinning: loading === 'list' }"
+          :disabled="!!loading"
+          aria-label="Refresh dashboard"
+          title="Refresh"
+          @click="refresh"
+        >↻</button>
+      </header>
+
+      <div class="stats">
+        <div class="stat">
+          <b>{{ poolCount }}</b>
+          <span>Prizes left</span>
+          <small>₱{{ poolTotal }}</small>
+        </div>
+        <div class="stat">
+          <b>{{ players.length }}</b>
+          <span>Players</span>
+          <small>{{ spinsLeft }} spins left</small>
+        </div>
+        <div class="stat">
+          <b>{{ totalWonCount }}</b>
+          <span>Won</span>
+          <small>₱{{ totalWonValue }}</small>
+        </div>
       </div>
-      <h2>Prizes on the wheel</h2>
-      <p>Prizes left: {{ state.pool.length }} (₱{{ state.pool.reduce((a: number, b: number) => a + b, 0) }})</p>
-      <table class="prizes">
-        <thead><tr><th>Price</th><th>Pcs</th><th>Total</th><th></th></tr></thead>
-        <tbody>
-          <tr v-for="(r, i) in rows" :key="i">
-            <td>₱ <input v-model.number="r.price" type="number" min="1"></td>
-            <td><input v-model.number="r.pcs" type="number" min="1"></td>
-            <td>₱{{ (Number(r.price) || 0) * (Number(r.pcs) || 0) }}</td>
-            <td><button class="ghost" @click="rows.splice(i, 1)">Remove</button></td>
-          </tr>
-        </tbody>
-      </table>
-      <button class="ghost" @click="rows.push({ price: 50, pcs: 1 })">Add prize</button>
-      <button @click="savePrizes">Save prizes</button>
-      <div v-for="(p, id) in state.players" :key="id" class="row">
-        <span><b>{{ p.name }}</b><br>{{ p.spins }} spins left. Won: {{ p.wins.join(', ') || 'nothing yet' }}</span>
-        <span class="actions">
-          <button @click="copy(String(id))">{{ copied === id ? 'Copied!' : 'Copy link' }}</button>
-          <a class="btn ghost" :href="`/p/${id}`" target="_blank">Open</a>
-          <button class="ghost" @click="call('remove', { id })">Remove</button>
-        </span>
-      </div>
-      <button class="ghost" @click="call('list')">Refresh</button>
-      <button class="ghost" @click="reset">Reset game</button>
+
+      <section class="panel">
+        <div class="panel-head">
+          <span class="step" aria-hidden="true">1</span>
+          <h3>Add a player</h3>
+        </div>
+        <form class="player-form" @submit.prevent="add">
+          <input v-model="name" placeholder="Player name" maxlength="40" autocomplete="off" aria-label="Player name">
+          <div class="spins-row">
+            <div class="spin-field">
+              <span class="field-label">Spins</span>
+              <div class="stepper">
+                <button type="button" aria-label="Decrease spins" @click="changeSpins(-1)">−</button>
+                <input v-model.number="spins" type="number" min="1" inputmode="numeric" aria-label="Number of spins">
+                <button type="button" aria-label="Increase spins" @click="changeSpins(1)">+</button>
+              </div>
+            </div>
+            <button type="submit" class="primary create-btn" :disabled="loading === 'add' || !name.trim()">
+              {{ loading === 'add' ? 'Creating…' : 'Create link' }}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <span class="step" aria-hidden="true">2</span>
+          <h3>Prizes on the wheel</h3>
+        </div>
+        <div class="prize-summary">
+          <span>{{ rowsCount }} prize{{ rowsCount === 1 ? '' : 's' }} · <b>₱{{ rowsTotal }}</b></span>
+          <span v-if="rowsDirty" class="unsaved">● Unsaved</span>
+        </div>
+        <p v-if="!rows.length" class="empty">No prizes yet. Add a prize below to refill the wheel.</p>
+        <div v-else class="prize-list">
+          <div v-for="(r, i) in rows" :key="i" class="prize-row">
+            <div class="prize-fields">
+              <label class="mini-field">
+                <span>Price (₱)</span>
+                <input v-model.number="r.price" type="number" min="1" inputmode="numeric" @input="rowsDirty = true">
+              </label>
+              <label class="mini-field">
+                <span>Pcs</span>
+                <input v-model.number="r.pcs" type="number" min="1" inputmode="numeric" @input="rowsDirty = true">
+              </label>
+            </div>
+            <div class="prize-foot">
+              <span class="line-total">Total <b>₱{{ (Number(r.price) || 0) * (Number(r.pcs) || 0) }}</b></span>
+              <button type="button" class="remove-btn" :aria-label="`Remove ₱${r.price} prize`" @click="removeRow(i)">Remove</button>
+            </div>
+          </div>
+        </div>
+        <div class="prize-actions">
+          <button type="button" class="ghost" @click="addRow">+ Add prize</button>
+          <button type="button" class="primary" :disabled="loading === 'prizes' || !rows.length" @click="savePrizes">
+            {{ loading === 'prizes' ? 'Saving…' : 'Save prizes' }}
+          </button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <span class="step" aria-hidden="true">3</span>
+          <h3>Players</h3>
+          <span class="count-pill">{{ players.length }}</span>
+        </div>
+        <p v-if="!players.length" class="empty">No players yet. Add a player above to create their spin link.</p>
+        <div v-else class="player-list">
+          <article v-for="p in players" :key="p.id" class="player-card">
+            <div class="player-top">
+              <div class="avatar" aria-hidden="true">{{ initials(p.name) }}</div>
+              <div class="player-info">
+                <h4>{{ p.name }}</h4>
+                <span class="spins-badge" :class="{ none: p.spins < 1 }">
+                  {{ p.spins }} spin{{ p.spins === 1 ? '' : 's' }} left
+                </span>
+              </div>
+            </div>
+            <div class="wins">
+              <template v-if="p.wins?.length">
+                <span class="wins-label">Won</span>
+                <span v-for="(w, i) in p.wins" :key="i" class="win-chip">🎁 ₱{{ w }}</span>
+              </template>
+              <span v-else class="wins-none">No prizes won yet</span>
+            </div>
+            <div class="player-actions">
+              <button type="button" class="primary copy-btn" :class="{ done: copied === p.id }" @click="copy(p.id)">
+                {{ copied === p.id ? '✓ Copied' : 'Copy link' }}
+              </button>
+              <a class="btn ghost" :href="`/p/${p.id}`" target="_blank" rel="noopener">Open ↗</a>
+              <button type="button" class="ghost" :disabled="loading === 'remove'" @click="removePlayer(p.id, p.name)">Remove</button>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel controls">
+        <h3>Game controls</h3>
+        <p class="hint">Refresh syncs the latest spins. Reset deletes all players and refills the prizes.</p>
+        <div class="controls-actions">
+          <button type="button" class="ghost" :disabled="!!loading" @click="refresh">↻ Refresh</button>
+          <button type="button" class="ghost danger-btn" :disabled="!!loading" @click="reset">Reset game</button>
+        </div>
+        <button type="button" class="logout-link" @click="logout">Log out of host panel</button>
+      </section>
     </template>
-    <p v-if="error" class="error">{{ error }}</p>
+
+    <Transition name="toast">
+      <div v-if="toast" class="toast" role="status" aria-live="polite">{{ toast }}</div>
+    </Transition>
   </section>
 </template>
+
+<style scoped>
+:global(main:has(.admin)) { max-width: 540px; }
+
+.admin {
+  --pink: #c92063;
+  --deep: #8a0f42;
+  --ink: #6d0c35;
+  --muted: #a34d70;
+  --soft: #ffe4ee;
+  --line: #ffd1e0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  text-align: left;
+}
+.admin input,
+.admin button,
+.admin a.btn { margin: 0; font-family: inherit; }
+
+/* Inputs */
+.admin input[type="text"],
+.admin input[type="password"],
+.admin input[type="number"],
+.admin input:not([type]) {
+  width: 100%;
+  height: 46px;
+  padding: 0 14px;
+  border: 2px solid #f8bcd1;
+  border-radius: 14px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+.admin input[type="number"]::-webkit-outer-spin-button,
+.admin input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.admin input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+.admin input:focus {
+  border-color: var(--pink);
+  box-shadow: 0 0 0 4px rgba(201, 32, 99, .14);
+}
+.admin input::placeholder { color: #c98ba1; font-weight: 500; }
+.admin input:disabled { background: #fff5f8; opacity: .7; }
+
+/* Buttons */
+.admin button,
+.admin a.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 2px solid var(--pink);
+  border-radius: 14px;
+  background: var(--pink);
+  color: #fff;
+  font-size: .92rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform .12s ease, box-shadow .15s ease, background .15s ease, border-color .15s ease, color .15s ease;
+}
+.admin button:active:not(:disabled),
+.admin a.btn:active { transform: translateY(1px) scale(.99); }
+.admin button:disabled { opacity: .5; cursor: not-allowed; transform: none; }
+.admin button:focus-visible,
+.admin a.btn:focus-visible { outline: 3px solid #ff8fb8; outline-offset: 2px; }
+.admin button.primary {
+  border-color: var(--pink);
+  background: linear-gradient(135deg, #d92b70, #b81e5b);
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(201, 32, 99, .25);
+}
+.admin button.primary:hover:not(:disabled) { filter: brightness(1.06); }
+.admin button.ghost,
+.admin a.btn.ghost {
+  background: #fff;
+  border-color: #f4a9c4;
+  color: #b81e5b;
+  box-shadow: none;
+}
+.admin button.ghost:hover:not(:disabled),
+.admin a.btn.ghost:hover { background: #fff0f5; border-color: #f48fb1; }
+.admin button.block { width: 100%; }
+
+/* Login */
+.login-panel { text-align: center; padding: 28px 20px; }
+.login-icon { font-size: 2.4rem; line-height: 1; }
+.login-panel h2 {
+  margin: 6px 0 6px;
+  font-family: 'Mountains of Christmas', cursive;
+  font-size: 2.2rem;
+  line-height: 1.05;
+  color: #b81e5b;
+}
+.hint { margin: 0; font-size: .86rem; line-height: 1.5; color: var(--muted); }
+.login-form { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; text-align: left; }
+.pw-wrap { position: relative; }
+.pw-wrap input { padding-right: 70px; }
+.admin .pw-toggle {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  min-height: 34px;
+  height: 34px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 10px;
+  background: var(--soft);
+  color: #b81e5b;
+  font-size: .78rem;
+}
+.admin .pw-toggle:hover { background: var(--line); }
+.admin .pw-toggle:active:not(:disabled) { transform: translateY(-50%); }
+
+/* Header */
+.admin-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 2px; }
+.admin-head h2 {
+  margin: 0;
+  font-family: 'Mountains of Christmas', cursive;
+  font-size: 1.9rem;
+  line-height: 1;
+  color: #b81e5b;
+}
+.admin-head .sub { margin: 3px 0 0; font-size: .8rem; font-weight: 600; color: #b0517a; }
+.admin .icon-btn {
+  width: 42px;
+  height: 42px;
+  min-height: 42px;
+  padding: 0;
+  border-radius: 14px;
+  font-size: 1.3rem;
+  flex: none;
+}
+.icon-btn.spinning { animation: spin .8s linear infinite; }
+
+/* Stats */
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.stat {
+  padding: 10px 6px;
+  text-align: center;
+  background: #fff;
+  border: 1.5px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 4px 12px rgba(184, 30, 91, .05);
+}
+.stat b { display: block; font-size: 1.3rem; line-height: 1.1; color: var(--pink); }
+.stat span {
+  display: block;
+  margin-top: 3px;
+  font-size: .64rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.stat small { display: block; margin-top: 3px; font-size: .68rem; font-weight: 600; color: #b87890; }
+
+/* Panels */
+.panel {
+  background: #fffafc;
+  border: 1.5px solid var(--line);
+  border-radius: 22px;
+  padding: 16px;
+  box-shadow: 0 8px 24px rgba(184, 30, 91, .08);
+}
+.panel-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--pink);
+  font-size: .82rem;
+  font-weight: 700;
+}
+.panel-head h3 { margin: 0; font-size: 1.02rem; font-weight: 700; letter-spacing: -.01em; color: var(--deep); }
+.count-pill {
+  margin-left: auto;
+  padding: 2px 10px;
+  border-radius: 99px;
+  background: var(--soft);
+  color: #b81e5b;
+  font-size: .78rem;
+  font-weight: 700;
+}
+.empty {
+  margin: 0;
+  padding: 18px 12px;
+  text-align: center;
+  background: #fff0f5;
+  border: 1.5px dashed #f8bcd1;
+  border-radius: 14px;
+  color: var(--muted);
+  font-size: .85rem;
+  line-height: 1.5;
+}
+
+/* Add player */
+.player-form { display: flex; flex-direction: column; gap: 10px; }
+.spins-row { display: flex; align-items: flex-end; gap: 8px; }
+.spin-field { flex: 0 0 132px; min-width: 0; }
+.field-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: .68rem;
+  font-weight: 700;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 46px;
+  padding: 2px;
+  background: #fff;
+  border: 2px solid #f8bcd1;
+  border-radius: 14px;
+  transition: border-color .15s, box-shadow .15s;
+}
+.stepper:focus-within { border-color: var(--pink); box-shadow: 0 0 0 4px rgba(201, 32, 99, .14); }
+.admin .stepper input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none !important;
+  text-align: center;
+  font-weight: 700;
+}
+.admin .stepper button {
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  flex: none;
+  border: none;
+  border-radius: 10px;
+  background: var(--soft);
+  color: #b81e5b;
+  font-size: 1.15rem;
+  line-height: 1;
+}
+.admin .stepper button:hover { background: var(--line); }
+.create-btn { flex: 1; min-width: 0; padding: 0 12px; }
+
+/* Prizes */
+.prize-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #fff0f5;
+  font-size: .83rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.prize-summary b { color: var(--pink); font-weight: 700; }
+.unsaved { font-size: .72rem; font-weight: 700; color: #c92063; white-space: nowrap; }
+.prize-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.prize-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: #fff;
+  border: 1.5px solid var(--line);
+  border-radius: 16px;
+}
+.prize-fields { display: flex; gap: 8px; }
+.mini-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.mini-field:first-child { flex: 1.15; }
+.mini-field > span {
+  font-size: .65rem;
+  font-weight: 700;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.admin .mini-field input { height: 42px; padding: 0 10px; border-radius: 12px; }
+.prize-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.line-total { font-size: .8rem; font-weight: 600; color: var(--muted); }
+.line-total b { margin-left: 2px; font-size: .95rem; font-weight: 700; color: #b81e5b; }
+.admin .remove-btn {
+  min-height: 34px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  background: #fff0f5;
+  color: #b81e5b;
+  font-size: .76rem;
+  box-shadow: none;
+}
+.admin .remove-btn:hover:not(:disabled) { background: #ffe0ea; border-color: #f4a9c4; }
+.prize-actions { display: flex; gap: 8px; }
+.prize-actions button { flex: 1; min-width: 0; padding: 0 10px; }
+
+/* Players */
+.player-list { display: flex; flex-direction: column; gap: 10px; }
+.player-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: #fff;
+  border: 1.5px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 4px 12px rgba(184, 30, 91, .05);
+}
+.player-top { display: flex; align-items: center; gap: 10px; }
+.avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border: 1.5px solid #f8bcd1;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--line), var(--soft));
+  color: #b81e5b;
+  font-size: .95rem;
+  font-weight: 700;
+}
+.player-info { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.player-info h4 { margin: 0; font-size: 1rem; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.spins-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 99px;
+  background: var(--soft);
+  color: #b81e5b;
+  font-size: .72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.spins-badge.none { background: #f3e8ec; color: #a0808c; }
+.wins { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.wins-label {
+  margin-right: 2px;
+  font-size: .66rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: #b87890;
+}
+.win-chip {
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: #fff0f5;
+  color: #b81e5b;
+  font-size: .78rem;
+  font-weight: 700;
+}
+.wins-none { font-size: .79rem; font-style: italic; color: #b87890; }
+.player-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.player-actions .copy-btn { grid-column: 1 / -1; }
+.player-actions button,
+.player-actions a.btn { min-height: 42px; padding: 0 10px; border-radius: 12px; font-size: .85rem; }
+.admin .copy-btn.done {
+  border-color: #1e7a45;
+  background: #1e7a45;
+  box-shadow: 0 4px 12px rgba(30, 122, 69, .25);
+}
+
+/* Controls */
+.controls { display: flex; flex-direction: column; gap: 10px; }
+.controls h3 { margin: 0; font-size: .95rem; color: var(--deep); }
+.controls-actions { display: flex; gap: 8px; }
+.controls-actions button { flex: 1; min-width: 0; padding: 0 10px; }
+.admin .danger-btn { color: #a8103c; border-color: #f4b6c8; }
+.admin .danger-btn:hover:not(:disabled) { background: #fff0f3; border-color: #e98aa6; }
+.admin .logout-link {
+  min-height: 36px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #b87890;
+  font-size: .8rem;
+  font-weight: 600;
+  text-decoration: underline;
+  box-shadow: none;
+}
+.admin .logout-link:hover { color: #b81e5b; background: transparent; }
+
+/* Alert + toast */
+.alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1.5px solid #ff9ab8;
+  border-radius: 14px;
+  background: #ffe8ee;
+  color: #9c0f33;
+  font-size: .85rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.admin .alert-close {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  flex: none;
+  border: none;
+  border-radius: 9px;
+  background: #ffffffaa;
+  color: #9c0f33;
+  font-size: .8rem;
+  box-shadow: none;
+}
+.admin .alert-close:hover { background: #fff; }
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  z-index: 20;
+  max-width: calc(100vw - 32px);
+  padding: 10px 18px;
+  border-radius: 99px;
+  background: var(--deep);
+  color: #fff;
+  font-size: .85rem;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: 0 8px 24px rgba(138, 15, 66, .35);
+  transform: translateX(-50%);
+}
+.toast-enter-active,
+.toast-leave-active { transition: opacity .2s ease, transform .2s ease; }
+.toast-enter-from,
+.toast-leave-to { opacity: 0; transform: translate(-50%, 10px); }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+@media (min-width: 440px) {
+  .player-actions { grid-template-columns: 1.3fr 1fr 1fr; }
+  .player-actions .copy-btn { grid-column: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon-btn.spinning { animation: none; }
+  .admin button,
+  .admin a.btn { transition: none; }
+}
+</style>
