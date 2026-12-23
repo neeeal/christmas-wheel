@@ -3,12 +3,12 @@ const id = useRoute().params.id as string
 const wheelTitle = useState('wheel-title', () => 'Merry Christmas Spin the Wheel')
 const pool = ref<number[]>([]), player = ref<any>(null)
 const angle = ref(0), busy = ref(false), prize = ref<number | null>(null)
-const error = ref(''), method = ref('GCash'), copied = ref(false)
+const error = ref(''), method = ref('GCash')
 const colors = ['#e8467c', '#ffd1e0', '#b81e5b', '#fff5f8']
 const methods = ['GCash', 'Maya', 'MariBank', 'QR Code']
 const methodHint = computed(() => method.value === 'QR Code'
-  ? 'After copying, send Kim your QR code directly in the chat.'
-  : `After copying, send Kim your ${method.value} details directly in the chat.`)
+  ? 'After sending the screenshot, share your QR code with Kim directly in the chat.'
+  : `After sending the screenshot, share your ${method.value} details with Kim directly in the chat.`)
 
 async function load() {
   if (busy.value) return
@@ -47,7 +47,7 @@ async function spin() {
     angle.value += 2160 + ((360 - mid - (angle.value % 360) + 720) % 360)
     setTimeout(() => {
       prize.value = d.prize; player.value = d.player; pool.value = d.pool
-      busy.value = false; copied.value = false
+      busy.value = false
     }, 5200)
   } catch (e: any) { error.value = e.data?.statusMessage || 'Try again'; busy.value = false; load() }
 }
@@ -65,10 +65,9 @@ const message = computed(() => {
   lines.push('Thank you so much and warm regards! 💗')
   return lines.join('\n')
 })
-async function copy() { await navigator.clipboard.writeText(message.value); copied.value = true }
 
 const show = ref(false)
-watch(prize, v => { if (v) { show.value = true; copied.value = false } })
+watch(prize, v => { if (v) show.value = true })
 </script>
 
 <template>
@@ -100,19 +99,18 @@ watch(prize, v => { if (v) { show.value = true; copied.value = false } })
     </section>
   </template>
 
-  <div v-if="show" class="overlay">
+  <div v-if="show" class="overlay" @click.self="show = false">
     <i v-for="n in 30" :key="n" class="confetti" :style="{ left: (n * 31 % 100) + '%', background: colors[n % 3], animationDelay: (n % 10) * 0.15 + 's' }" />
-    <div class="card pop" role="dialog">
+    <div class="card pop" role="dialog" aria-modal="true">
       <h2>Congratulations, {{ player.name }}!</h2>
       <p class="amount">₱{{ total }}</p>
-      <p>Choose how you want to receive your prize, then copy and send this message to <b>Kim</b>.</p>
+      <p>Choose how you want to receive your prize, then <b>take a screenshot of this and send it directly to Kim</b>.</p>
       <select v-model="method" aria-label="Receive your prize via">
         <option v-for="m in methods" :key="m" :value="m">{{ m }}</option>
       </select>
       <p class="claim-hint">{{ methodHint }}</p>
       <pre>{{ message }}</pre>
-      <button @click="copy">{{ copied ? 'Copied!' : 'Copy message' }}</button>
-      <button class="ghost" @click="show = false">Close</button>
+      <p class="tap-hint">Tap anywhere outside this card to close</p>
       <p>Warm regards,<br>K&amp;N 💗</p>
     </div>
   </div>
@@ -120,4 +118,5 @@ watch(prize, v => { if (v) { show.value = true; copied.value = false } })
 
 <style scoped>
 .claim-hint { margin: 8px 0 2px; font-size: .86rem; line-height: 1.4; color: #8a0f42; }
+.tap-hint { margin: 12px 0 0; font-size: .8rem; color: #b0607f; }
 </style>
