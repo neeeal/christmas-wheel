@@ -14,6 +14,13 @@ export default defineEventHandler(async (event) => {
       s.players[randomUUID().slice(0, 13)] = { name, spins, wins: [] }
     }
     if (body.action === 'remove') delete s.players[body.id]
+    if (body.action === 'spins') {
+      const player = s.players[String(body.id)]
+      if (!player) throw createError({ statusCode: 404, statusMessage: 'Player not found' })
+      const delta = Math.floor(Number(body.delta))
+      if (!Number.isFinite(delta) || !delta) throw createError({ statusCode: 400, statusMessage: 'Enter a spin amount' })
+      player.spins = Math.max(0, (Number(player.spins) || 0) + delta)
+    }
     if (body.action === 'title') {
       const title = String(body.title ?? '').replace(/\s+/g, ' ').trim()
       if (!title) throw createError({ statusCode: 400, statusMessage: 'Enter a wheel title' })
