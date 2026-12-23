@@ -170,6 +170,124 @@ function exportCsv() {
   notify('CSV exported')
 }
 
+async function exportPdf() {
+  if (!players.value.length) { error.value = 'No players to export yet'; return }
+  exporting.value = true
+  try {
+    const { jsPDF } = await import('jspdf')
+    const doc = new jsPDF({ unit: 'pt', format: 'a4' })
+    const pageW = doc.internal.pageSize.getWidth()
+    const pageH = doc.internal.pageSize.getHeight()
+    const margin = 40
+    const contentW = pageW - margin * 2
+    const bottom = pageH - 48
+    const peso = (n: number) => `PHP ${Number(n || 0).toLocaleString('en-PH')}`
+    let y = margin
+
+    const addPage = () => {
+      doc.addPage()
+      y = margin
+    }
+
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(16)
+    doc.setTextColor(138, 15, 66)
+    doc.text(wheelTitle.value || 'Spin the Wheel', margin, y)
+    y += 16
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(9)
+    doc.setTextColor(163, 77, 112)
+    doc.text(`Results exported ${new Date().toLocaleString()}`, margin, y)
+    y += 20
+
+    doc.setFillColor(255, 240, 245)
+    doc.setDrawColor(255, 209, 224)
+    doc.roundedRect(margin, y, contentW, 52, 8, 8, 'FD')
+    const summary: [string, string][] = [
+      ['Players', String(players.value.length)],
+      ['Spins left', String(spinsLeft.value)],
+      ['Prizes won', String(totalWonCount.value)],
+      ['TOTAL WON', peso(totalWonValue.value)],
+    ]
+    const colW = contentW / summary.length
+    summary.forEach(([label, value], i) => {
+      const cx = margin + colW * i + colW / 2
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(i === 3 ? 12 : 11)
+      doc.setTextColor(201, 32, 99)
+      doc.text(value, cx, y + 23, { align: 'center' })
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(7)
+      doc.setTextColor(163, 77, 112)
+      doc.text(label.toUpperCase(), cx, y + 38, { align: 'center' })
+    })
+    y += 74
+
+    const drawHead = () => {
+      doc.setFillColor(201, 32, 99)
+      doc.rect(margin, y, contentW, 22, 'F')
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(8.5)
+      doc.setTextColor(255, 255, 255)
+      const ty = y + 14.5
+      doc.text('PLAYER', margin + 8, ty)
+      doc.text('SPINS', margin + 280, ty, { align: 'right' })
+      doc.text('PRIZES', margin + 350, ty, { align: 'right' })
+      doc.text('TOTAL WON', margin + contentW - 8, ty, { align: 'right' })
+      y += 22
+    }
+    drawHead()
+
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(9.5)
+    for (const p of players.value) {
+      const wins: number[] = p.wins ?? []
+      const nameLines: string[] = doc.splitTextToSize(p.name || '(unnamed)', 210)
+      const prizeText = wins.length ? `Prizes: ${wins.map(w => peso(w)).join(', ')}` : 'No prizes won'
+      const prizeLines: string[] = doc.splitTextToSize(prizeText, contentW - 16)
+      const rowH = 15 + nameLines.length * 11 + prizeLines.length * 10 + 6
+      if (y + rowH > bottom) { addPage(); drawHead() }
+
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(9.5)
+      doc.setTextColor(109, 12, 53)
+      doc.text(nameLines, margin + 8, y + 14)
+      doc.text(String(Number(p.spins) || 0), margin + 280, y + 14, { align: 'right' })
+      doc.text(String(wins.length), margin + 350, y + 14, { align: 'right' })
+      doc.setTextColor(201, 32, 99)
+      doc.text(peso(playerTotalWon(p)), margin + contentW - 8, y + 14, { align: 'right' })
+
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(8)
+      doc.setTextColor(163, 77, 112)
+      doc.text(prizeLines, margin + 8, y + 14 + nameLines.length * 11 + 2)
+
+      y += rowH
+      doc.setDrawColor(255, 209, 224)
+      doc.setLineWidth(0.6)
+      doc.line(margin, y, margin + contentW, y)
+    }
+
+    if (y + 24 > bottom) { addPage() }
+    doc.setFillColor(255, 240, 245)
+    doc.setDrawColor(255, 209, 224)
+    doc.roundedRect(margin, y + 8, contentW, 26, 6, 6, 'FD')
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(10)
+    doc.setTextColor(138, 15, 66)
+    doc.text('TOTAL WON ACROSS ALL PLAYERS', margin + 10, y + 25)
+    doc.setTextColor(201, 32, 99)
+    doc.text(peso(totalWonValue.value), margin + contentW - 10, y + 25, { align: 'right' })
+
+    doc.save(`results-${dateStamp()}.pdf`)
+    notify('PDF exported')
+  } catch {
+    error.value = 'Could not export PDF'
+  } finally {
+    exporting.value = false
+  }
+}
+
 const playerTotalWon = (p: any) => (p.wins ?? []).reduce((a: number, b: number) => a + b, 0)
 const players = computed(() => Object.entries<any>(state.value?.players ?? {}).map(([id, p]) => ({ id, ...p })))
 const poolCount = computed(() => state.value?.pool?.length ?? 0)
@@ -177,6 +295,7 @@ const poolTotal = computed(() => (state.value?.pool ?? []).reduce((a: number, b:
 const spinsLeft = computed(() => players.value.reduce((a, p) => a + (Number(p.spins) || 0), 0))
 const totalWonCount = computed(() => players.value.reduce((a, p) => a + (p.wins?.length ?? 0), 0))
 const totalWonValue = computed(() => players.value.reduce((a, p) => a + playerTotalWon(p), 0))
+const exporting = ref(false)
 const rowsCount = computed(() => rows.value.reduce((a, r) => a + Math.max(0, Math.floor(Number(r.pcs) || 0)), 0))
 const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price) || 0) * (Number(r.pcs) || 0), 0))
 </script>
@@ -376,6 +495,9 @@ const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price
         <p class="hint">Download all player results, prizes, and totals.</p>
         <div class="export-actions">
           <button type="button" class="primary" :disabled="!players.length" @click="exportCsv">Export CSV</button>
+          <button type="button" class="primary" :disabled="!players.length || exporting" @click="exportPdf">
+            {{ exporting ? 'Preparing…' : 'Export PDF' }}
+          </button>
         </div>
       </section>
 
