@@ -32,15 +32,21 @@ const point = (deg: number, r: number) => {
   return `${r * Math.cos(a)} ${r * Math.sin(a)}`
 }
 const slices = computed(() => {
-  const step = 360 / pool.value.length
+  const count = pool.value.length
+  const step = 360 / count
+  const arc = count > 1 ? (2 * Math.PI * 74) / count : Infinity
   const { wheel, wheelText } = resolved.value.colors
-  return pool.value.map((value, i) => ({
-    value, mid: (i + 0.5) * step, fill: wheel[i % 4] ?? wheel[0],
-    text: i % 2 ? wheelText[1] : wheelText[0],
-    d: pool.value.length === 1
-      ? 'M 0 -100 A 100 100 0 1 1 -0.01 -100 Z'
-      : `M 0 0 L ${point(i * step, 100)} A 100 100 0 0 1 ${point((i + 1) * step, 100)} Z`
-  }))
+  return pool.value.map((value, i) => {
+    const label = `₱${value}`
+    const fontSize = Math.max(4, Math.min(11, (arc * 0.86) / (label.length * 0.68)))
+    return {
+      value, label, fontSize, mid: (i + 0.5) * step, fill: wheel[i % 4] ?? wheel[0],
+      text: i % 2 ? wheelText[1] : wheelText[0],
+      d: count === 1
+        ? 'M 0 -100 A 100 100 0 1 1 -0.01 -100 Z'
+        : `M 0 0 L ${point(i * step, 100)} A 100 100 0 0 1 ${point((i + 1) * step, 100)} Z`
+    }
+  })
 })
 
 async function spin() {
@@ -91,7 +97,7 @@ watch(prize, v => { if (v) show.value = true })
         <g class="wheel" :style="{ transform: `rotate(${angle}deg)` }">
           <g v-for="(s, i) in slices" :key="i">
             <path :d="s.d" :fill="s.fill" />
-            <text :transform="`rotate(${s.mid}) translate(0 -74)`" :fill="s.text" text-anchor="middle">₱{{ s.value }}</text>
+            <text :transform="`rotate(${s.mid}) translate(0 -74)`" :fill="s.text" text-anchor="middle" dominant-baseline="central" :style="{ fontSize: s.fontSize + 'px' }">{{ s.label }}</text>
           </g>
         </g>
         <circle v-for="n in 16" :key="'l' + n" class="bulb" :cx="103 * Math.cos(n * Math.PI / 8)" :cy="103 * Math.sin(n * Math.PI / 8)" r="2.5" :style="{ animationDelay: (n % 2) * 0.5 + 's' }" />
