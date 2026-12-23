@@ -106,7 +106,7 @@ watch(prize, v => { if (v) show.value = true })
       <h2>Your prizes</h2>
       <p><span v-for="(w, i) in player.wins" :key="i" class="chip">{{ resolved.emoji.prize }} ₱{{ w }}</span></p>
       <p v-if="payment.status !== 'none'" class="pay-status" :class="payment.status">
-        <template v-if="payment.status === 'paid'">✓ Payment sent</template>
+        <template v-if="payment.status === 'paid'">✓ Prize sent</template>
         <template v-else-if="payment.status === 'partial'">Partial · ₱{{ payment.paid }} of ₱{{ payment.total }} sent · ₱{{ payment.remaining }} remaining</template>
         <template v-else>Payment not sent yet</template>
       </p>
