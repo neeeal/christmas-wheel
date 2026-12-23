@@ -4,6 +4,12 @@ const pool = ref<number[]>([]), player = ref<any>(null)
 const angle = ref(0), busy = ref(false), prize = ref<number | null>(null)
 const error = ref(''), method = ref('GCash'), number = ref(''), copied = ref(false)
 const colors = ['#e8467c', '#ffd1e0', '#b81e5b', '#fff5f8']
+const methods = [
+  { value: 'GCash', label: 'GCash mobile number', placeholder: '09XX XXX XXXX' },
+  { value: 'Maya', label: 'Maya mobile number', placeholder: '09XX XXX XXXX' },
+  { value: 'MariBank', label: 'MariBank account number', placeholder: 'Your MariBank account number' },
+]
+const currentMethod = computed(() => methods.find(m => m.value === method.value) ?? methods[0]!)
 
 async function load() {
   if (busy.value) return
@@ -47,10 +53,16 @@ async function spin() {
 }
 
 const total = computed(() => (player.value?.wins ?? []).reduce((a: number, b: number) => a + b, 0))
-const message = computed(() => `Hi Kim! 🎄 I won ₱${total.value} in the Christmas Spin the Wheel!
-Name: ${player.value?.name}
-${method.value}: ${number.value}
-Thank you so much and warm regards! 💗`)
+const message = computed(() => {
+  const lines = [
+    `Hi Kim! 🎄 I won ₱${total.value} in the Christmas Spin the Wheel!`,
+    `Name: ${player.value?.name}`,
+    `Send my prize via: ${method.value}`,
+  ]
+  if (number.value.trim()) lines.push(`${currentMethod.value.label}: ${number.value.trim()}`)
+  lines.push('Thank you so much and warm regards! 💗')
+  return lines.join('\n')
+})
 async function copy() { await navigator.clipboard.writeText(message.value); copied.value = true }
 const show = ref(false)
 watch(prize, v => { if (v) show.value = true })
@@ -81,7 +93,7 @@ watch(prize, v => { if (v) show.value = true })
     <section v-if="player.wins.length && !busy" class="card">
       <h2>Your prizes</h2>
       <p><span v-for="(w, i) in player.wins" :key="i" class="chip">🎁 ₱{{ w }}</span></p>
-      <button class="ghost" @click="prize = player.wins.at(-1); show = true">Show claim message</button>
+      <button class="ghost" @click="prize = player.wins.at(-1); show = true">Show claim details</button>
     </section>
   </template>
 
@@ -90,9 +102,11 @@ watch(prize, v => { if (v) show.value = true })
     <div class="card pop" role="dialog">
       <h2>Congratulations, {{ player.name }}!</h2>
       <p class="amount">₱{{ total }}</p>
-      <p>Screenshot this and send it to <b>Kim</b> with your GCash, Maya or MariBank number.</p>
-      <select v-model="method"><option>GCash</option><option>Maya</option><option>MariBank</option></select>
-      <input v-model="number" inputmode="numeric" placeholder="Your account number">
+      <p>Choose how you want to receive your prize, then send this message to <b>Kim</b> so she can send it over.</p>
+      <select v-model="method" aria-label="Receive your prize via">
+        <option v-for="m in methods" :key="m.value" :value="m.value">{{ m.value }}</option>
+      </select>
+      <input v-model="number" inputmode="numeric" :placeholder="currentMethod.placeholder" :aria-label="currentMethod.label">
       <pre>{{ message }}</pre>
       <button @click="copy">{{ copied ? 'Copied!' : 'Copy message' }}</button>
       <button class="ghost" @click="show = false">Close</button>
