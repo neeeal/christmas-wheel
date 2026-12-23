@@ -14,12 +14,22 @@ export default defineEventHandler(async (event) => {
       s.players[randomUUID().slice(0, 13)] = { name, spins, wins: [] }
     }
     if (body.action === 'remove') delete s.players[body.id]
+    if (body.action === 'title') {
+      const title = String(body.title ?? '').replace(/\s+/g, ' ').trim()
+      if (!title) throw createError({ statusCode: 400, statusMessage: 'Enter a wheel title' })
+      if (title.length > 60) throw createError({ statusCode: 400, statusMessage: 'Title must be 60 characters or fewer' })
+      s.title = title
+    }
     if (body.action === 'prizes') {
       const prizes = Array.isArray(body.prizes) ? body.prizes.map(Number).filter((n: number) => Number.isFinite(n) && n > 0) : []
       if (!prizes.length) throw createError({ statusCode: 400, statusMessage: 'Enter at least one prize' })
       s.pool = prizes
     }
-    if (body.action === 'reset') Object.assign(s, fresh())
+    if (body.action === 'reset') {
+      const title = s.title
+      Object.assign(s, fresh())
+      s.title = title
+    }
     return s
   })
 })

@@ -6,6 +6,8 @@ const rowsDirty = ref(false)
 const loading = ref('')
 const showPassword = ref(false)
 const toast = ref('')
+const wheelTitle = useState('wheel-title', () => 'Merry Christmas Spin the Wheel')
+const titleInput = ref('')
 let toastTimer: ReturnType<typeof setTimeout> | undefined
 
 function notify(msg: string) {
@@ -29,6 +31,8 @@ async function call(action: string, extra = {}) {
     const data = await $fetch<any>('/api/admin', { method: 'POST', body: { password: password.value, action, ...extra } })
     state.value = data
     error.value = ''
+    if (data?.title) wheelTitle.value = data.title
+    if (action === 'list' || action === 'title') titleInput.value = data?.title ?? ''
     if (action === 'prizes' || action === 'reset') syncRows(true)
     else syncRows(false)
     return true
@@ -49,11 +53,19 @@ async function refresh() {
   if (await call('list')) notify('Dashboard refreshed')
 }
 
+async function saveTitle() {
+  const trimmed = titleInput.value.trim()
+  if (!trimmed) { error.value = 'Enter a wheel title'; return }
+  if (trimmed.length > 60) { error.value = 'Title must be 60 characters or fewer'; return }
+  if (await call('title', { title: trimmed })) notify('Wheel title saved')
+}
+
 function logout() {
   state.value = null
   password.value = ''
   rows.value = []
   rowsDirty.value = false
+  titleInput.value = ''
   error.value = ''
 }
 
@@ -195,6 +207,20 @@ const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price
           <small>₱{{ totalWonValue }}</small>
         </div>
       </div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <span class="step" aria-hidden="true">✨</span>
+          <h3>Wheel title</h3>
+        </div>
+        <p class="hint">Use any holiday or occasion. Players will see this at the top of the wheel page.</p>
+        <form class="title-form" @submit.prevent="saveTitle">
+          <input v-model="titleInput" placeholder="Merry Christmas Spin the Wheel" maxlength="60" autocomplete="off" aria-label="Wheel title">
+          <button type="submit" class="primary" :disabled="loading === 'title' || !titleInput.trim()">
+            {{ loading === 'title' ? 'Saving…' : 'Save title' }}
+          </button>
+        </form>
+      </section>
 
       <section class="panel">
         <div class="panel-head">
@@ -519,6 +545,11 @@ const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price
   font-size: .85rem;
   line-height: 1.5;
 }
+
+/* Wheel title */
+.title-form { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.title-form input { flex: 1; min-width: 0; }
+.title-form button { flex: none; padding: 0 14px; }
 
 /* Add player */
 .player-form { display: flex; flex-direction: column; gap: 10px; }

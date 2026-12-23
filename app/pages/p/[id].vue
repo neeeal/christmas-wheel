@@ -1,5 +1,6 @@
 <script setup lang="ts">
 const id = useRoute().params.id as string
+const wheelTitle = useState('wheel-title', () => 'Merry Christmas Spin the Wheel')
 const pool = ref<number[]>([]), player = ref<any>(null)
 const angle = ref(0), busy = ref(false), prize = ref<number | null>(null)
 const error = ref(''), method = ref('GCash'), number = ref(''), copied = ref(false)
@@ -19,6 +20,7 @@ async function load() {
     const d = await $fetch<any>('/api/game', { query: { id } })
     if (busy.value) return
     pool.value = d.pool; player.value = d.player
+    if (d.title) wheelTitle.value = d.title
   } catch (e: any) { error.value = e.data?.statusMessage || 'Cannot connect' }
 }
 let timer: any
@@ -57,7 +59,7 @@ async function spin() {
 const total = computed(() => (player.value?.wins ?? []).reduce((a: number, b: number) => a + b, 0))
 const message = computed(() => {
   const lines = [
-    `Hi Kim! 🎄 I won ₱${total.value} in the Christmas Spin the Wheel!`,
+    `Hi Kim! 🎄 I won ₱${total.value} in the ${wheelTitle.value}!`,
     `Name: ${player.value?.name}`,
     `Send my prize via: ${method.value}`,
   ]

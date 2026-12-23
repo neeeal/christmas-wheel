@@ -1,11 +1,13 @@
 import { Redis } from '@upstash/redis'
 
 export type Player = { name: string; spins: number; wins: number[] }
-export type State = { pool: number[]; players: Record<string, Player> }
+export type State = { title: string; pool: number[]; players: Record<string, Player> }
+
+export const DEFAULT_TITLE = 'Merry Christmas Spin the Wheel'
 
 // 5x20 + 4x50 + 2x100 + 1x500 = 1000. Edit here, then press "Reset game".
 export const PRIZES = [20, 50, 100, 20, 50, 500, 20, 50, 20, 100, 50, 20]
-export const fresh = (): State => ({ pool: [...PRIZES], players: {} })
+export const fresh = (): State => ({ title: DEFAULT_TITLE, pool: [...PRIZES], players: {} })
 
 const KEY = 'xmas:state'
 const redis = () => new Redis({
@@ -13,7 +15,11 @@ const redis = () => new Redis({
   token: (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN)!
 })
 
-export const read = async () => (await redis().get<State>(KEY)) ?? fresh()
+export const read = async () => {
+  const stored = await redis().get<State>(KEY)
+  if (!stored) return fresh()
+  return { ...stored, title: stored.title?.trim() || DEFAULT_TITLE }
+}
 
 // A lock so two people spinning at once can never win the same prize.
 export async function mutate<T>(fn: (s: State) => T): Promise<T> {
