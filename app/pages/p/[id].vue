@@ -31,35 +31,40 @@ const point = (deg: number, r: number) => {
   const a = (deg - 90) * Math.PI / 180
   return `${r * Math.cos(a)} ${r * Math.sin(a)}`
 }
+const labels = computed(() => pool.value.map(value => `₱${value}`))
+const fontSize = computed(() => {
+  const count = pool.value.length
+  if (count < 2) return 11
+  const arc = (2 * Math.PI * 76) / count
+  const longest = Math.max(...labels.value.map(label => label.length))
+  return Math.max(4, Math.min(11, (arc * 0.86) / (longest * 0.68)))
+})
 const slices = computed(() => {
   const count = pool.value.length
   const step = 360 / count
-  const arc = count > 1 ? (2 * Math.PI * 74) / count : Infinity
   const { wheel, wheelText } = resolved.value.colors
-  return pool.value.map((value, i) => {
-    const label = `₱${value}`
-    const fontSize = Math.max(4, Math.min(11, (arc * 0.86) / (label.length * 0.68)))
-    return {
-      value, label, fontSize, mid: (i + 0.5) * step, fill: wheel[i % 4] ?? wheel[0],
-      text: i % 2 ? wheelText[1] : wheelText[0],
-      d: count === 1
-        ? 'M 0 -100 A 100 100 0 1 1 -0.01 -100 Z'
-        : `M 0 0 L ${point(i * step, 100)} A 100 100 0 0 1 ${point((i + 1) * step, 100)} Z`
-    }
-  })
+  return pool.value.map((value, i) => ({
+    value, label: labels.value[i], mid: (i + 0.5) * step, fill: wheel[i % 4] ?? wheel[0],
+    text: i % 2 ? wheelText[1] : wheelText[0],
+    d: count === 1
+      ? 'M 0 -100 A 100 100 0 1 1 -0.01 -100 Z'
+      : `M 0 0 L ${point(i * step, 100)} A 100 100 0 0 1 ${point((i + 1) * step, 100)} Z`
+  }))
 })
 
 async function spin() {
+  if (busy.value) return
   busy.value = true; error.value = ''
   try {
     const d = await $fetch<any>('/api/spin', { method: 'POST', body: { id } })
     pool.value = d.poolBefore
     const mid = (d.index + 0.5) * 360 / d.poolBefore.length
     angle.value += 2160 + ((360 - mid - (angle.value % 360) + 720) % 360)
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     setTimeout(() => {
       prize.value = d.prize; player.value = d.player; pool.value = d.pool
       busy.value = false
-    }, 5200)
+    }, reduced ? 400 : 5200)
   } catch (e: any) { error.value = e.data?.statusMessage || 'Try again'; busy.value = false; load() }
 }
 
@@ -87,7 +92,7 @@ watch(prize, v => { if (v) show.value = true })
 </script>
 
 <template>
-  <p v-if="error" class="error">{{ error }}</p>
+  <p v-if="error" class="error" role="alert">{{ error }}</p>
   <template v-if="player">
     <h2>Hi {{ player.name }}! You have {{ player.spins }} spin{{ player.spins === 1 ? '' : 's' }}</h2>
     <div class="stage">
@@ -97,7 +102,7 @@ watch(prize, v => { if (v) show.value = true })
         <g class="wheel" :style="{ transform: `rotate(${angle}deg)` }">
           <g v-for="(s, i) in slices" :key="i">
             <path :d="s.d" :fill="s.fill" />
-            <text :transform="`rotate(${s.mid}) translate(0 -74)`" :fill="s.text" text-anchor="middle" dominant-baseline="central" :style="{ fontSize: s.fontSize + 'px' }">{{ s.label }}</text>
+            <text :transform="`rotate(${s.mid}) translate(0 -76)`" :fill="s.text" text-anchor="middle" dominant-baseline="central" :style="{ fontSize: fontSize + 'px' }">{{ s.label }}</text>
           </g>
         </g>
         <circle v-for="n in 16" :key="'l' + n" class="bulb" :cx="103 * Math.cos(n * Math.PI / 8)" :cy="103 * Math.sin(n * Math.PI / 8)" r="2.5" :style="{ animationDelay: (n % 2) * 0.5 + 's' }" />

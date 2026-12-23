@@ -68,4 +68,4 @@ pre { white-space: pre-wrap; font: inherit; background: var(--soft); border-radi
 @keyframes blink { 50% { opacity: .3; } }
 @keyframes bob { to { transform: translateY(7px); } }
 @keyframes pop { from { transform: scale(.4); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .falling, .confetti { display: none; } .lights b, .bulb, .pointer { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .falling, .confetti { display: none; } .lights b, .bulb, .pointer { animation: none; } .wheel { transition-duration: .3s; } }
