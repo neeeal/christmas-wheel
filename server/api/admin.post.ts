@@ -11,7 +11,7 @@ export default defineEventHandler(async (event) => {
       const name = String(body.name || '').trim()
       const spins = Math.floor(Number(body.spins))
       if (!name || !(spins > 0)) throw createError({ statusCode: 400, statusMessage: 'Enter a name and spins' })
-      s.players[randomUUID().slice(0, 13)] = { name, spins, wins: [] }
+      s.players[randomUUID().slice(0, 13)] = { name, spins, wins: [], paidAmount: 0 }
     }
     if (body.action === 'remove') delete s.players[body.id]
     if (body.action === 'spins') {
@@ -20,6 +20,18 @@ export default defineEventHandler(async (event) => {
       const delta = Math.floor(Number(body.delta))
       if (!Number.isFinite(delta) || !delta) throw createError({ statusCode: 400, statusMessage: 'Enter a spin amount' })
       player.spins = Math.max(0, (Number(player.spins) || 0) + delta)
+    }
+    if (body.action === 'paid') {
+      const player = s.players[String(body.id)]
+      if (!player) throw createError({ statusCode: 404, statusMessage: 'Player not found' })
+      if (typeof body.paid !== 'boolean') throw createError({ statusCode: 400, statusMessage: 'Invalid paid value' })
+      if (body.paid) {
+        const total = (player.wins ?? []).reduce((a, b) => a + (Number(b) || 0), 0)
+        if (!total) throw createError({ statusCode: 400, statusMessage: 'No prizes to pay yet' })
+        player.paidAmount = total
+      } else {
+        player.paidAmount = 0
+      }
     }
     if (body.action === 'title') {
       const title = String(body.title ?? '').replace(/\s+/g, ' ').trim()

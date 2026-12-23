@@ -127,6 +127,10 @@ async function removePlayer(id: string, playerName: string) {
   if (await call('remove', { id })) notify(`${playerName} removed`)
 }
 
+async function markPaid(id: string, playerName: string, paid: boolean) {
+  if (await call('paid', { id, paid })) notify(paid ? `${playerName} marked as paid` : `${playerName} marked as unpaid`)
+}
+
 async function reset() {
   if (!confirm('Delete all players and refill the prizes?')) return
   if (await call('reset')) notify('Game reset')
@@ -158,12 +162,12 @@ function exportCsv() {
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
   }
   const rows: (string | number)[][] = [
-    ['Player', 'Spins left', 'Prizes won', 'Prizes', 'Total won (PHP)'],
+    ['Player', 'Spins left', 'Prizes won', 'Prizes', 'Total won (PHP)', 'Paid (PHP)', 'Balance (PHP)', 'Status'],
     ...players.value.map(p => {
       const wins: number[] = p.wins ?? []
-      return [p.name, Number(p.spins) || 0, wins.length, wins.join('; '), playerTotalWon(p)]
+      return [p.name, Number(p.spins) || 0, wins.length, wins.join('; '), playerTotalWon(p), playerPaid(p), playerBalance(p), payStatusLabel(p)]
     }),
-    ['TOTAL', spinsLeft.value, totalWonCount.value, '', totalWonValue.value],
+    ['TOTAL', spinsLeft.value, totalWonCount.value, '', totalWonValue.value, totalPaid.value, unpaidTotal.value, ''],
   ]
   const csv = `\uFEFF${rows.map(r => r.map(escape).join(',')).join('\r\n')}\r\n`
   downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `results-${dateStamp()}.csv`)
@@ -208,6 +212,7 @@ async function exportPdf() {
       ['Spins left', String(spinsLeft.value)],
       ['Prizes won', String(totalWonCount.value)],
       ['TOTAL WON', peso(totalWonValue.value)],
+      ['UNPAID', peso(unpaidTotal.value)],
     ]
     const colW = contentW / summary.length
     summary.forEach(([label, value], i) => {
@@ -245,7 +250,9 @@ async function exportPdf() {
       const nameLines: string[] = doc.splitTextToSize(p.name || '(unnamed)', 210)
       const prizeText = wins.length ? `Prizes: ${wins.map(w => peso(w)).join(', ')}` : 'No prizes won'
       const prizeLines: string[] = doc.splitTextToSize(prizeText, contentW - 16)
-      const rowH = 15 + nameLines.length * 11 + prizeLines.length * 10 + 6
+      const statusText = `Paid: ${peso(playerPaid(p))} · Balance: ${peso(playerBalance(p))} · ${payStatusLabel(p)}`
+      const statusLines: string[] = doc.splitTextToSize(statusText, contentW - 16)
+      const rowH = 15 + nameLines.length * 11 + prizeLines.length * 10 + statusLines.length * 10 + 6
       if (y + rowH > bottom) { addPage(); drawHead() }
 
       doc.setFont('helvetica', 'bold')
@@ -261,6 +268,7 @@ async function exportPdf() {
       doc.setFontSize(8)
       doc.setTextColor(163, 77, 112)
       doc.text(prizeLines, margin + 8, y + 14 + nameLines.length * 11 + 2)
+      doc.text(statusLines, margin + 8, y + 14 + nameLines.length * 11 + 2 + prizeLines.length * 10)
 
       y += rowH
       doc.setDrawColor(255, 209, 224)
@@ -289,12 +297,26 @@ async function exportPdf() {
 }
 
 const playerTotalWon = (p: any) => (p.wins ?? []).reduce((a: number, b: number) => a + b, 0)
+const playerPaid = (p: any) => Math.max(0, Number(p.paidAmount) || 0)
+const playerBalance = (p: any) => Math.max(0, playerTotalWon(p) - playerPaid(p))
+const payStatus = (p: any): 'none' | 'unpaid' | 'partial' | 'paid' => {
+  const total = playerTotalWon(p)
+  if (!total) return 'none'
+  const paid = playerPaid(p)
+  if (paid >= total) return 'paid'
+  if (paid > 0) return 'partial'
+  return 'unpaid'
+}
+const payStatusLabel = (p: any) => ({ none: 'No prize', unpaid: 'Unpaid', partial: 'Partial', paid: 'Paid' }[payStatus(p)])
 const players = computed(() => Object.entries<any>(state.value?.players ?? {}).map(([id, p]) => ({ id, ...p })))
 const poolCount = computed(() => state.value?.pool?.length ?? 0)
 const poolTotal = computed(() => (state.value?.pool ?? []).reduce((a: number, b: number) => a + b, 0))
 const spinsLeft = computed(() => players.value.reduce((a, p) => a + (Number(p.spins) || 0), 0))
 const totalWonCount = computed(() => players.value.reduce((a, p) => a + (p.wins?.length ?? 0), 0))
 const totalWonValue = computed(() => players.value.reduce((a, p) => a + playerTotalWon(p), 0))
+const totalPaid = computed(() => players.value.reduce((a, p) => a + playerPaid(p), 0))
+const unpaidTotal = computed(() => players.value.reduce((a, p) => a + playerBalance(p), 0))
+const unpaidCount = computed(() => players.value.filter(p => playerBalance(p) > 0).length)
 const exporting = ref(false)
 const rowsCount = computed(() => rows.value.reduce((a, r) => a + Math.max(0, Math.floor(Number(r.pcs) || 0)), 0))
 const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price) || 0) * (Number(r.pcs) || 0), 0))
@@ -363,6 +385,11 @@ const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price
           <b>₱{{ totalWonValue }}</b>
           <span>Total won</span>
           <small>{{ totalWonCount }} prize{{ totalWonCount === 1 ? '' : 's' }} overall</small>
+        </div>
+        <div class="stat">
+          <b>₱{{ unpaidTotal }}</b>
+          <span>Unpaid</span>
+          <small>{{ unpaidCount ? `${unpaidCount} player${unpaidCount === 1 ? '' : 's'} pending` : 'All paid' }}</small>
         </div>
       </div>
 
@@ -467,6 +494,22 @@ const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price
             <div class="player-total">
               <span>Total won</span>
               <b>₱{{ playerTotalWon(p) }}</b>
+            </div>
+            <div v-if="payStatus(p) !== 'none'" class="pay-row">
+              <span class="pay-pill" :class="payStatus(p)">
+                <template v-if="payStatus(p) === 'paid'">✓ Paid</template>
+                <template v-else-if="payStatus(p) === 'partial'">Partial · ₱{{ playerPaid(p) }} paid, ₱{{ playerBalance(p) }} left</template>
+                <template v-else>Unpaid</template>
+              </span>
+              <button
+                type="button"
+                class="ghost pay-btn"
+                :disabled="loading === 'paid'"
+                :aria-label="`${payStatus(p) === 'paid' ? 'Undo paid' : 'Mark as paid'} for ${p.name}`"
+                @click="markPaid(p.id, p.name, payStatus(p) !== 'paid')"
+              >
+                {{ payStatus(p) === 'paid' ? 'Undo paid' : 'Mark as paid' }}
+              </button>
             </div>
             <div class="spin-adjust">
               <span class="field-label">Adjust spins</span>
@@ -664,7 +707,7 @@ const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price
 .icon-btn.spinning { animation: spin .8s linear infinite; }
 
 /* Stats */
-.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .stat {
   padding: 10px 6px;
   text-align: center;
@@ -922,6 +965,22 @@ const rowsTotal = computed(() => rows.value.reduce((a, r) => a + (Number(r.price
   color: var(--muted);
 }
 .player-total b { font-size: .95rem; font-weight: 700; color: var(--pink); }
+.pay-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.pay-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1.5px solid var(--pink);
+  border-radius: 99px;
+  background: #fff;
+  color: var(--pink);
+  font-size: .74rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.pay-pill.partial { border-color: #d98a12; background: #fff8e6; color: #9a6400; }
+.pay-pill.paid { border-color: #1e7a45; background: #1e7a45; color: #fff; }
+.admin .pay-btn { min-height: 36px; padding: 0 12px; border-radius: 10px; font-size: .78rem; }
 .spin-adjust { display: flex; flex-direction: column; max-width: 150px; }
 .spin-adjust .field-label { margin-bottom: 4px; }
 .spin-count {

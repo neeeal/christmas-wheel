@@ -1,6 +1,6 @@
 import { Redis } from '@upstash/redis'
 
-export type Player = { name: string; spins: number; wins: number[] }
+export type Player = { name: string; spins: number; wins: number[]; paidAmount: number }
 export type State = { title: string; pool: number[]; players: Record<string, Player> }
 
 export const DEFAULT_TITLE = 'Merry Christmas Spin the Wheel'
@@ -18,7 +18,11 @@ const redis = () => new Redis({
 export const read = async () => {
   const stored = await redis().get<State>(KEY)
   if (!stored) return fresh()
-  return { ...stored, title: stored.title?.trim() || DEFAULT_TITLE }
+  const players: Record<string, Player> = {}
+  for (const [id, p] of Object.entries(stored.players ?? {})) {
+    players[id] = { ...p, paidAmount: Math.max(0, Number(p.paidAmount) || 0) }
+  }
+  return { ...stored, title: stored.title?.trim() || DEFAULT_TITLE, players }
 }
 
 // A lock so two people spinning at once can never win the same prize.
