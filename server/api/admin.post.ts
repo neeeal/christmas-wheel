@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isThemePresetId, normalizeTheme, THEME_LIMITS, type ThemeEmoji } from '#shared/utils/theme'
 
 export default defineEventHandler(async (event) => {
   setResponseHeader(event, 'Cache-Control', 'no-store')
@@ -34,6 +35,52 @@ export default defineEventHandler(async (event) => {
         player.paidAmount = 0
       }
     }
+    if (body.action === 'paidAmount') {
+      const player = s.players[String(body.id)]
+      if (!player) throw createError({ statusCode: 404, statusMessage: 'Player not found' })
+      const total = (player.wins ?? []).reduce((a, b) => a + (Number(b) || 0), 0)
+      if (!total) throw createError({ statusCode: 400, statusMessage: 'No prizes to pay yet' })
+      const rawAmount = body.amount
+      const amount = typeof rawAmount === 'number'
+        ? rawAmount
+        : typeof rawAmount === 'string' && rawAmount.trim() !== '' ? Number(rawAmount.trim()) : NaN
+      if (!Number.isFinite(amount) || amount < 0) throw createError({ statusCode: 400, statusMessage: 'Enter a valid amount paid' })
+      if (amount > total) throw createError({ statusCode: 400, statusMessage: `Amount cannot exceed ₱${total}` })
+      player.paidAmount = amount
+    }
+    if (body.action === 'theme') {
+      const input = body.theme
+      if (!input || typeof input !== 'object' || Array.isArray(input)) throw createError({ statusCode: 400, statusMessage: 'Invalid theme' })
+      if (!isThemePresetId(input.preset)) throw createError({ statusCode: 400, statusMessage: 'Choose a valid theme preset' })
+      const rawEmoji = input.emoji
+      if (!rawEmoji || typeof rawEmoji !== 'object' || Array.isArray(rawEmoji)) throw createError({ statusCode: 400, statusMessage: 'Enter all four theme emoji' })
+      const emoji = {} as ThemeEmoji
+      for (const key of ['wheel', 'pointer', 'falling', 'prize'] as const) {
+        const value = typeof rawEmoji[key] === 'string' ? rawEmoji[key].trim() : ''
+        if (!value) throw createError({ statusCode: 400, statusMessage: 'Enter all four theme emoji' })
+        if (value.length > THEME_LIMITS.emoji) throw createError({ statusCode: 400, statusMessage: `Each emoji must be ${THEME_LIMITS.emoji} characters or fewer` })
+        emoji[key] = value
+      }
+      const hostName = typeof input.hostName === 'string' ? input.hostName.trim() : ''
+      if (!hostName) throw createError({ statusCode: 400, statusMessage: 'Enter a host name' })
+      if (hostName.length > THEME_LIMITS.hostName) throw createError({ statusCode: 400, statusMessage: `Host name must be ${THEME_LIMITS.hostName} characters or fewer` })
+      const claimTemplate = typeof input.claimTemplate === 'string' ? input.claimTemplate.trim() : ''
+      if (!claimTemplate) throw createError({ statusCode: 400, statusMessage: 'Enter a claim message' })
+      if (claimTemplate.length > THEME_LIMITS.claimTemplate) throw createError({ statusCode: 400, statusMessage: `Claim message must be ${THEME_LIMITS.claimTemplate} characters or fewer` })
+      const signOff = typeof input.signOff === 'string' ? input.signOff.trim() : ''
+      if (!signOff) throw createError({ statusCode: 400, statusMessage: 'Enter a sign-off' })
+      if (signOff.length > THEME_LIMITS.signOff) throw createError({ statusCode: 400, statusMessage: `Sign-off must be ${THEME_LIMITS.signOff} characters or fewer` })
+      const footer = typeof input.footer === 'string' ? input.footer.trim() : ''
+      if (footer.length > THEME_LIMITS.footer) throw createError({ statusCode: 400, statusMessage: `Footer must be ${THEME_LIMITS.footer} characters or fewer` })
+      s.theme = normalizeTheme({
+        preset: input.preset,
+        emoji,
+        hostName,
+        claimTemplate,
+        signOff,
+        footer
+      })
+    }
     if (body.action === 'title') {
       const title = String(body.title ?? '').replace(/\s+/g, ' ').trim()
       if (!title) throw createError({ statusCode: 400, statusMessage: 'Enter a wheel title' })
@@ -47,8 +94,10 @@ export default defineEventHandler(async (event) => {
     }
     if (body.action === 'reset') {
       const title = s.title
+      const theme = structuredClone(s.theme)
       Object.assign(s, fresh())
       s.title = title
+      s.theme = theme
     }
     return s
   }, { backup: body.action === 'reset' })

@@ -1,9 +1,11 @@
 import { Redis } from '@upstash/redis'
 import { createHash } from 'node:crypto'
+import { DEFAULT_THEME, normalizeTheme, type Theme } from '#shared/utils/theme'
 
 export type Player = { name: string; spins: number; wins: number[]; paidAmount: number }
 export type State = {
   title: string
+  theme: Theme
   pool: number[]
   players: Record<string, Player>
   revision: number
@@ -16,6 +18,7 @@ export const DEFAULT_TITLE = 'Merry Christmas Spin the Wheel'
 export const PRIZES = [20, 50, 100, 20, 50, 500, 20, 50, 20, 100, 50, 20]
 export const fresh = (): State => ({
   title: DEFAULT_TITLE,
+  theme: structuredClone(DEFAULT_THEME),
   pool: [...PRIZES],
   players: {},
   revision: 0,
@@ -58,6 +61,7 @@ const normalize = (stored: State): State => {
   return {
     ...stored,
     title: stored.title?.trim() || DEFAULT_TITLE,
+    theme: normalizeTheme(stored.theme),
     players,
     revision: Math.max(0, Math.floor(Number(stored.revision) || 0)),
     updatedAt: typeof stored.updatedAt === 'string' ? stored.updatedAt : ''
