@@ -489,28 +489,36 @@ const storageLine = computed(() => {
           <article v-for="p in players" :key="p.id" class="player-card">
             <div class="player-top">
               <div class="avatar" aria-hidden="true">{{ initials(p.name) }}</div>
-              <div class="player-info">
-                <h4>{{ p.name }}</h4>
-                <span class="spins-badge" :class="{ none: p.spins < 1 }">
-                  {{ p.spins }} spin{{ p.spins === 1 ? '' : 's' }} left
-                </span>
+              <h4 class="player-name">{{ p.name }}</h4>
+              <div class="spin-control">
+                <span class="field-label">Spins left</span>
+                <div class="stepper" role="group" :aria-label="`Adjust spins for ${p.name}`">
+                  <button type="button" :disabled="loading === 'spins' || p.spins < 1" :aria-label="`Remove one spin from ${p.name}`" @click="changePlayerSpins(p.id, -1, p.name)">−</button>
+                  <span class="spin-count" :class="{ none: p.spins < 1 }">{{ p.spins }}</span>
+                  <button type="button" :disabled="loading === 'spins'" :aria-label="`Add one spin to ${p.name}`" @click="changePlayerSpins(p.id, 1, p.name)">+</button>
+                </div>
               </div>
             </div>
             <div class="wins">
               <template v-if="p.wins?.length">
-                <span class="wins-label">Won</span>
-                <span v-for="(w, i) in p.wins" :key="i" class="win-chip">🎁 ₱{{ w }}</span>
+                <div class="wins-head">
+                  <span class="wins-label">🎁 Won</span>
+                  <span class="wins-total">Total <b>₱{{ playerTotalWon(p) }}</b></span>
+                </div>
+                <div class="win-chips">
+                  <span v-for="(w, i) in p.wins" :key="i" class="win-chip">₱{{ w }}</span>
+                </div>
               </template>
               <span v-else class="wins-none">No prizes won yet</span>
             </div>
-            <div class="player-total">
-              <span>Total won</span>
-              <b>₱{{ playerTotalWon(p) }}</b>
-            </div>
             <div v-if="payStatus(p) !== 'none'" class="pay-row">
-              <span class="pay-pill" :class="payStatus(p)">
+              <span
+                class="pay-pill"
+                :class="payStatus(p)"
+                :title="payStatus(p) === 'partial' ? `₱${playerPaid(p)} paid of ₱${playerTotalWon(p)}` : undefined"
+              >
                 <template v-if="payStatus(p) === 'paid'">✓ Paid</template>
-                <template v-else-if="payStatus(p) === 'partial'">Partial · ₱{{ playerPaid(p) }} paid, ₱{{ playerBalance(p) }} left</template>
+                <template v-else-if="payStatus(p) === 'partial'">Partial · ₱{{ playerBalance(p) }} left</template>
                 <template v-else>Unpaid</template>
               </span>
               <button
@@ -523,20 +531,12 @@ const storageLine = computed(() => {
                 {{ payStatus(p) === 'paid' ? 'Undo paid' : 'Mark as paid' }}
               </button>
             </div>
-            <div class="spin-adjust">
-              <span class="field-label">Adjust spins</span>
-              <div class="stepper">
-                <button type="button" :disabled="loading === 'spins' || p.spins < 1" :aria-label="`Remove one spin from ${p.name}`" @click="changePlayerSpins(p.id, -1, p.name)">−</button>
-                <span class="spin-count">{{ p.spins }}</span>
-                <button type="button" :disabled="loading === 'spins'" :aria-label="`Add one spin to ${p.name}`" @click="changePlayerSpins(p.id, 1, p.name)">+</button>
-              </div>
-            </div>
             <div class="player-actions">
-              <button type="button" class="primary copy-btn" :class="{ done: copied === p.id }" @click="copy(p.id)">
+              <button type="button" class="primary copy-btn" :class="{ done: copied === p.id }" :aria-label="`Copy link for ${p.name}`" @click="copy(p.id)">
                 {{ copied === p.id ? '✓ Copied' : 'Copy link' }}
               </button>
-              <a class="btn ghost" :href="`/p/${p.id}`" target="_blank" rel="noopener">Open ↗</a>
-              <button type="button" class="ghost" :disabled="loading === 'remove'" @click="removePlayer(p.id, p.name)">Remove</button>
+              <a class="btn ghost" :href="`/p/${p.id}`" target="_blank" rel="noopener" :aria-label="`Open player page for ${p.name}`">Open ↗</a>
+              <button type="button" class="ghost remove-player" :disabled="loading === 'remove'" :aria-label="`Remove ${p.name}`" @click="removePlayer(p.id, p.name)">Remove</button>
             </div>
           </article>
         </div>
@@ -912,104 +912,119 @@ const storageLine = computed(() => {
   border-radius: 16px;
   box-shadow: 0 4px 12px rgba(184, 30, 91, .05);
 }
-.player-top { display: flex; align-items: center; gap: 10px; }
+.player-top { display: flex; align-items: center; gap: 9px; }
 .avatar {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 38px;
+  height: 38px;
   flex: none;
   border: 1.5px solid #f8bcd1;
   border-radius: 50%;
   background: linear-gradient(135deg, var(--line), var(--soft));
   color: #b81e5b;
-  font-size: .95rem;
+  font-size: .9rem;
   font-weight: 700;
 }
-.player-info { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
-.player-info h4 { margin: 0; font-size: 1rem; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
-.spins-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 9px;
-  border-radius: 99px;
-  background: var(--soft);
-  color: #b81e5b;
-  font-size: .72rem;
+.player-name {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 1rem;
   font-weight: 700;
-  white-space: nowrap;
+  line-height: 1.25;
+  color: var(--ink);
+  overflow-wrap: anywhere;
 }
-.spins-badge.none { background: #f3e8ec; color: #a0808c; }
-.wins { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-.wins-label {
-  margin-right: 2px;
-  font-size: .66rem;
-  font-weight: 700;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  color: #b87890;
-}
-.win-chip {
-  padding: 3px 9px;
-  border: 1px solid var(--line);
-  border-radius: 99px;
-  background: #fff0f5;
-  color: #b81e5b;
-  font-size: .78rem;
-  font-weight: 700;
-}
-.wins-none { font-size: .79rem; font-style: italic; color: #b87890; }
-.player-total {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 11px;
+.spin-control { display: flex; flex-direction: column; align-items: center; flex: none; }
+.spin-control .field-label { margin-bottom: 3px; font-size: .58rem; letter-spacing: .04em; }
+.spin-control .stepper {
+  width: 108px;
+  height: 41px;
+  gap: 2px;
+  padding: 2px;
+  border-width: 1.5px;
   border-radius: 12px;
-  background: #fff0f5;
-  border: 1px solid var(--line);
 }
-.player-total span {
-  font-size: .66rem;
-  font-weight: 700;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  color: var(--muted);
+.admin .spin-control .stepper button {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  border-radius: 8px;
+  font-size: 1rem;
 }
-.player-total b { font-size: .95rem; font-weight: 700; color: var(--pink); }
-.pay-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.pay-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 10px;
-  border: 1.5px solid var(--pink);
-  border-radius: 99px;
-  background: #fff;
-  color: var(--pink);
-  font-size: .74rem;
-  font-weight: 700;
-  line-height: 1.3;
-}
-.pay-pill.partial { border-color: #d98a12; background: #fff8e6; color: #9a6400; }
-.pay-pill.paid { border-color: #1e7a45; background: #1e7a45; color: #fff; }
-.admin .pay-btn { min-height: 36px; padding: 0 12px; border-radius: 10px; font-size: .78rem; }
-.spin-adjust { display: flex; flex-direction: column; max-width: 150px; }
-.spin-adjust .field-label { margin-bottom: 4px; }
 .spin-count {
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   min-width: 0;
-  font-size: .95rem;
+  font-size: .92rem;
   font-weight: 700;
   color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
-.player-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
-.player-actions .copy-btn { grid-column: 1 / -1; }
+.spin-count.none { color: #a0808c; }
+.wins { display: flex; flex-direction: column; gap: 6px; }
+.wins-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.wins-label {
+  font-size: .64rem;
+  font-weight: 700;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.wins-total { font-size: .72rem; font-weight: 700; color: #b87890; white-space: nowrap; }
+.wins-total b {
+  margin-left: 3px;
+  font-size: .95rem;
+  font-weight: 700;
+  color: var(--pink);
+  font-variant-numeric: tabular-nums;
+}
+.win-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.win-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: #fff0f5;
+  color: #b81e5b;
+  font-size: .75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.wins-none { font-size: .79rem; font-style: italic; color: #b87890; }
+.pay-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.pay-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1.5px solid var(--pink);
+  border-radius: 99px;
+  background: #fff;
+  color: var(--pink);
+  font-size: .72rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.pay-pill.partial { border-color: #d98a12; background: #fff8e6; color: #9a6400; }
+.pay-pill.paid { border-color: #1e7a45; background: #1e7a45; color: #fff; }
+.admin .pay-btn { min-height: 34px; height: 34px; margin-left: auto; padding: 0 11px; border-radius: 10px; font-size: .76rem; }
+.player-actions { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 6px; }
 .player-actions button,
-.player-actions a.btn { min-height: 42px; padding: 0 10px; border-radius: 12px; font-size: .85rem; }
+.player-actions a.btn { min-height: 40px; padding: 0 6px; border-radius: 12px; font-size: .82rem; }
+.admin .player-actions .remove-player {
+  border-color: transparent;
+  background: transparent;
+  color: #a34d70;
+  box-shadow: none;
+}
+.admin .player-actions .remove-player:hover:not(:disabled) {
+  background: #fff0f3;
+  border-color: #f4c9d6;
+  color: #9c0f33;
+}
 .admin .copy-btn.done {
   border-color: #1e7a45;
   background: #1e7a45;
@@ -1102,8 +1117,9 @@ const storageLine = computed(() => {
 @keyframes spin { to { transform: rotate(360deg); } }
 
 @media (min-width: 440px) {
-  .player-actions { grid-template-columns: 1.3fr 1fr 1fr; }
-  .player-actions .copy-btn { grid-column: auto; }
+  .player-actions { gap: 7px; }
+  .player-actions button,
+  .player-actions a.btn { min-height: 42px; font-size: .85rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
